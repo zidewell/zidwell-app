@@ -119,6 +119,7 @@ export async function processVirtualAccountDeposit(
 
   if (userLookupError || !userRow) {
     console.error("❌ Cannot find user for ID:", userId, userLookupError);
+    return { error: `User ${userId} not found — cannot process deposit` };
   }
 
   const tier: AccountTier = (userRow?.account_tier as AccountTier) || "tier_3";

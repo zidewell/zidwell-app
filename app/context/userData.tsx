@@ -241,24 +241,6 @@ const FEATURE_TIER_MAP: Record<string, SubscriptionTier> = {
   basic_financial_overview: "free",
   invoices_5: "free",
   receipts_5: "free",
-<<<<<<< HEAD
-  invoices_10: "solopreneur",
-  unlimited_receipts: "solopreneur",
-  branded_invoices: "solopreneur",
-  expense_tracking: "solopreneur",
-  financial_insights: "solopreneur",
-  bank_statement_upload: "sme",
-  connect_3_bank_accounts: "sme",
-  unlimited_invoices: "sme",
-  unlimited_receipts_sme: "sme",
-  vault: "sme",
-  tax_calculator: "sme",
-  financial_statements: "sme",
-  team_member_1: "sme",
-  multi_user_access: "enterprise",
-  role_permissions: "enterprise",
-  approval_system: "enterprise",
-=======
 
   invoices_10: "starter",
   unlimited_invoices: "starter",
@@ -271,35 +253,29 @@ const FEATURE_TIER_MAP: Record<string, SubscriptionTier> = {
   team_member_1: "sme",
   tax_calculator: "sme",
   bank_statement_upload: "sme",
+  financial_insights: "sme",
 
   increased_transaction_limits: "enterprise",
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   connect_5_bank_accounts: "enterprise",
   team_member_3: "enterprise",
   dedicated_support_team: "enterprise",
   downloadable_reports: "enterprise",
   contracts_10: "enterprise",
-<<<<<<< HEAD
-  dedicated_onboarding: "enterprise",
-  unlimited_contracts: "corporation",
-  department_access: "corporation",
-  unlimited_bank_accounts: "corporation",
-  payroll_system: "corporation",
-  advanced_reporting: "corporation",
-  custom_financial_structure: "corporation",
-  priority_onboarding: "corporation",
-  dedicated_account_manager: "corporation",
-=======
+  multi_user_access: "enterprise",
+  role_permissions: "enterprise",
+  approval_system: "enterprise",
 
   sub_accounts: "console",
   roles_permissions: "console",
-  approval_system: "console",
   unlimited_team: "console",
   payroll_system: "console",
   advanced_reporting: "console",
   custom_financial_structure: "console",
   dedicated_account_manager: "console",
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
+  unlimited_contracts: "console",
+  department_access: "console",
+  unlimited_bank_accounts: "console",
+  priority_onboarding: "console",
 };
 
 const TIER_HIERARCHY: SubscriptionTier[] = [
@@ -468,13 +444,10 @@ const UPGRADE_BENEFITS: Record<string, string[]> = {
   ],
 };
 
-<<<<<<< HEAD
-=======
 // ═══════════════════════════════════════════════════════════════════════════
 // Cookie / storage helpers — LOGOUT SINGLE SOURCE OF TRUTH
 // ═══════════════════════════════════════════════════════════════════════════
 
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
 const CLIENT_CLEARABLE_COOKIES = [
   "sb-client-session",
   "sb-login-time",
@@ -616,20 +589,14 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     return false;
   }, [pathname]);
 
-<<<<<<< HEAD
-=======
   // ─── ⭐ THE ONE AND ONLY LOGOUT FUNCTION ⭐ ───
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   const handleSessionExpired = useCallback(
     async (redirectTo: string = "/auth/login") => {
       if (sessionExpiredRef.current) return;
       sessionExpiredRef.current = true;
 
-<<<<<<< HEAD
-=======
       // 1. Ask the server to invalidate the session cookie.
       //    Fire-and-forget — even if the network fails, we still clear client state.
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
       try {
         await fetch("/api/logout", {
           method: "POST",
@@ -637,21 +604,17 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
           headers: { "Content-Type": "application/json" },
         }).catch(() => {});
       } catch {}
-<<<<<<< HEAD
 
+      // 2. Reset PostHog identity.
+      posthog.reset();
+      identifiedUserIdRef.current = null;
+
+      // 3. Clear client-side storage.
       clearClientCookies();
       clearClientStorage();
       sessionStorage.removeItem("lastActivity");
 
-=======
-  
-      posthog.reset();
-      identifiedUserIdRef.current = null;
-      clearClientCookies();
-      clearClientStorage();
-
-      // 3. Reset all in-memory state.
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
+      // 4. Reset all in-memory state.
       setUser(null);
       setUserData(null);
       setShouldFetchData(false);
@@ -664,19 +627,14 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
       setSubscription(null);
       setSearchTerm("");
 
-      // 4. Bust caches.
+      // 5. Bust caches.
       subscriptionCache.clear();
       notificationCache.clear();
 
-<<<<<<< HEAD
+      // 6. Navigate away (replace so back-button can't return to a protected page).
       router.replace(redirectTo);
 
-=======
-      // 5. Navigate away (replace so back-button can't return to a protected page).
-      router.replace(redirectTo);
-
-      // 6. Release the guard after the redirect settles.
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
+      // 7. Release the guard after the redirect settles.
       setTimeout(() => {
         sessionExpiredRef.current = false;
       }, 2000);
@@ -684,11 +642,8 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     [router, setUserData],
   );
 
-<<<<<<< HEAD
-=======
   // ─── Restore session from cookies (via /api/user/me) ───
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
-  const restoreSessionFromCookies = useCallback(async () => {
+  const r9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8 = useCallback(async () => {
     try {
       const response = await fetch("/api/user/me", {
         credentials: "include",
@@ -719,10 +674,7 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
-<<<<<<< HEAD
-=======
   // ─── Refresh user profile ───
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   const refreshUserProfile = useCallback(async () => {
     if (!userDataState?.id) return;
 
@@ -739,15 +691,6 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
           setUser(fresh);
           setUserData(fresh); // wrapper persists automatically
 
-<<<<<<< HEAD
-=======
-          try {
-            localStorage.setItem("userData", JSON.stringify(fresh));
-          } catch {
-            /* quota — non-fatal */
-          }
-
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
           subscriptionCache.delete(`subscription_${fresh.id}`);
         }
         return;
@@ -791,7 +734,7 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
         setShouldFetchData(!isPublicPage());
       }
 
-      const verified = await restoreSessionFromCookies();
+      const verified = await r9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8();
 
       if (verified) {
         setUser(verified);
@@ -816,30 +759,31 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-<<<<<<< HEAD
-=======
+  // ─── PostHog identity ───
   useEffect(() => {
-    if (!sessionRestored || !userData?.id) return;
-    if (identifiedUserIdRef.current === userData.id) return;
+    if (!initialCheckDone || !userDataState?.id) return;
+    if (identifiedUserIdRef.current === userDataState.id) return;
 
     if (identifiedUserIdRef.current) {
       posthog.reset();
     }
 
     const personProperties: Record<string, string> = {};
-    if (typeof userData.email === "string") personProperties.email = userData.email;
-    if (typeof userData.fullName === "string") personProperties.name = userData.fullName;
-    if (typeof userData.role === "string") personProperties.role = userData.role;
-    if (typeof userData.subscription_tier === "string") {
-      personProperties.subscription_tier = userData.subscription_tier;
+    if (typeof userDataState.email === "string")
+      personProperties.email = userDataState.email;
+    if (typeof userDataState.fullName === "string")
+      personProperties.name = userDataState.fullName;
+    if (typeof userDataState.role === "string")
+      personProperties.role = userDataState.role;
+    if (typeof userDataState.subscription_tier === "string") {
+      personProperties.subscription_tier = userDataState.subscription_tier;
     }
 
-    posthog.identify(userData.id, personProperties);
-    identifiedUserIdRef.current = userData.id;
-  }, [sessionRestored, userData]);
+    posthog.identify(userDataState.id, personProperties);
+    identifiedUserIdRef.current = userDataState.id;
+  }, [initialCheckDone, userDataState]);
 
   // ─── Theme initialization - LIGHT MODE DEFAULT ───
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   useEffect(() => {
     const storedTheme = localStorage.getItem("theme");
     if (storedTheme === "dark") {
@@ -864,10 +808,7 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
-<<<<<<< HEAD
-=======
   // ─── React to pathname / auth state changes ───
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   useEffect(() => {
     if (!initialCheckDone) return;
 
@@ -892,10 +833,7 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
     notificationCache.clear();
   }, []);
 
-<<<<<<< HEAD
-=======
   // ⚠️ NOTIFICATIONS API CALLS DISABLED ⚠️
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
   const fetchNotifications = useCallback(
     async (filter: string = "all", limit: number = 50) => {
       console.log(
@@ -948,13 +886,9 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
         headers: { "Content-Type": "application/json" },
       });
 
-<<<<<<< HEAD
-      if (response.status === 401) return;
-=======
       if (response.status === 401) {
         return;
       }
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
 
       if (response.ok) {
         const data = await response.json();
@@ -1194,18 +1128,15 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
           body: JSON.stringify({ userId: userDataState.id }),
         });
 
-<<<<<<< HEAD
-        if (res.status === 401) return;
-=======
         if (res.status === 401) {
           return;
         }
 
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
 
         const data = await res.json();
-        if (!data.success) throw new Error(data.error || "Failed to fetch balance");
+        if (!data.success)
+          throw new Error(data.error || "Failed to fetch balance");
         setBalance(data.wallet_balance ?? 0);
       } catch (error) {
         console.error("❌ Error fetching balance:", error);
@@ -1238,13 +1169,9 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
           body: JSON.stringify({ userId: userDataState.id }),
         });
 
-<<<<<<< HEAD
-        if (res.status === 401) return;
-=======
         if (res.status === 401) {
           return;
         }
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
 
         const data = await res.json();
         if (data.success) {

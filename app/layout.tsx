@@ -3,7 +3,6 @@ import type { Metadata, Viewport } from "next";
 import {
   Space_Grotesk,
   Be_Vietnam_Pro,
-  Oswald,
   Archivo_Narrow,
 } from "next/font/google";
 import "./globals.css";
@@ -12,7 +11,6 @@ import SessionWatcher from "./components/SessionWatcher";
 import NotificationToast from "./components/NotificationToast";
 import FloatingWhatsApp from "./components/FloatingWhatsapp";
 import Script from "next/script";
-import { InstallPrompt } from "./components/PushNotificationManager";
 import { VerificationModalProvider } from "./context/verificationModalContext";
 import { StoreProvider } from "./hooks/useStore";
 import { ThemeProvider } from "./components/ThemeProvider";
@@ -31,6 +29,7 @@ import { BlogProvider } from "./context/BlogContext";
 import { headers } from "next/headers";
 import { ToasterProvider } from "./components/ToasterProvider";
 import { Toaster } from "./components/ui/sonner";
+import IdentityVerificationModal from "./components/IdentityVerificationModal";
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
@@ -300,21 +299,10 @@ export default async function RootLayout({
             <UserProvider>
               <BlogProvider>
                 <SessionWatcher>
-<<<<<<< HEAD
-               
-                    <VerificationModalProvider>
-                      <StoreProvider>
-                        {children}
-                        <IdentityVerificationModal />
-                        {/* <div className="fixed bottom-4 right-4 z-50">
-                          <InstallPrompt />
-                        </div> */}
-=======
                   <VerificationModalProvider>
                     <StoreProvider>
                       {children}
-                      <GlobalVerificationModal />
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
+                      <IdentityVerificationModal />
                       <FloatingWhatsApp />
                       <ToasterProvider />
                     </StoreProvider>

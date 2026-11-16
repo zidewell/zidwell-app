@@ -7,11 +7,12 @@
 //  4. Debug logging gated behind NODE_ENV !== "production".
 //  5. Removed the in-memory auth cache (unsafe on Vercel serverless).
 //  6. hasRequiredTier treats undefined is_subscription_active as "not blocking".
-//  7. NEW: Distinguishes network failures ("unavailable") from genuine
-//     auth failures ("unauthenticated"). requireAuth / hasRequiredTier /
-//     checkFeatureAccess now return 503 instead of 401 when Supabase is
-//     unreachable, so client code doesn't log the user out on a network
-//     blip.
+//  7. Distinguishes network failures ("unavailable") from genuine auth failures
+//     ("unauthenticated"). requireAuth / hasRequiredTier / checkFeatureAccess
+//     return 503 instead of 401 when Supabase is unreachable.
+//  8. (KYC package) The refresh-token cookie now lives 30 days, the same as the login
+//     route. It used to be rewritten to 7 days on every token refresh, which silently
+//     shortened sessions.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { NextRequest, NextResponse } from "next/server";
@@ -36,7 +37,7 @@ export interface AuthResult {
     accessToken: string;
     refreshToken: string;
   };
-  // ✅ NEW — true when we couldn't reach Supabase to verify
+  // true when we couldn't reach Supabase to verify
   unavailable?: boolean;
 }
 
@@ -79,15 +80,12 @@ const getSupabaseAnon = (): SupabaseClient => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ✅ NEW — Network error detection
+// Network error detection
 // ─────────────────────────────────────────────────────────────────────────────
 /**
  * Determine whether a Supabase auth error is a network/socket failure
  * (meaning "we couldn't verify right now") vs. a genuine auth failure
  * (meaning "the token is bad").
- *
- * Used by every auth helper in this file to decide between returning a
- * 401 (log out) and a 503 (retry later).
  */
 function isNetworkError(err: any): boolean {
   if (!err) return false;
@@ -134,7 +132,7 @@ export async function isAuthenticatedWithRefresh(
     const refreshToken = req.cookies.get("sb-refresh-token")?.value;
 
     if (!accessToken && !refreshToken) {
-      authLog("🔴 No auth tokens found");
+      authLog("No auth tokens found");
       return { user: null };
     }
 
@@ -154,7 +152,7 @@ export async function isAuthenticatedWithRefresh(
         if (!tokenError && userData) {
           user = userData;
         } else if (tokenError) {
-          authLog("🔴 Token validation error:", tokenError.message);
+          authLog("Token validation error:", tokenError.message);
           if (isNetworkError(tokenError)) {
             sawNetworkError = true;
           }
@@ -163,16 +161,16 @@ export async function isAuthenticatedWithRefresh(
         if (isNetworkError(err)) {
           sawNetworkError = true;
         } else {
-          authLog("🔴 Token validation threw:", err?.message);
+          authLog("Token validation threw:", err?.message);
         }
       }
     }
 
     // ─── 2. Attempt refresh if we still don't have a user ───
-    //         (Skip if the access-token check hit a network error —
+    //         (Skip if the access-token check hit a network error:
     //          refresh would hit the same wall.)
     if (!user && refreshToken && !sawNetworkError) {
-      authLog("🔄 Attempting token refresh...");
+      authLog("Attempting token refresh...");
 
       try {
         const supabaseAnon = getSupabaseAnon();
@@ -182,7 +180,7 @@ export async function isAuthenticatedWithRefresh(
           });
 
         if (!refreshError && refreshData.session) {
-          authLog("✅ Token refreshed successfully");
+          authLog("Token refreshed successfully");
 
           const {
             data: { user: refreshedUser },
@@ -198,7 +196,7 @@ export async function isAuthenticatedWithRefresh(
             };
           }
         } else if (refreshError) {
-          authLog("❌ Token refresh failed:", refreshError.message);
+          authLog("Token refresh failed:", refreshError.message);
           if (isNetworkError(refreshError)) {
             sawNetworkError = true;
           }
@@ -207,18 +205,18 @@ export async function isAuthenticatedWithRefresh(
         if (isNetworkError(err)) {
           sawNetworkError = true;
         } else {
-          authLog("❌ Token refresh threw:", err?.message);
+          authLog("Token refresh threw:", err?.message);
         }
       }
     }
 
     if (!user) {
-      // ✅ Distinguish "we couldn't verify" from "auth failed"
+      // Distinguish "we couldn't verify" from "auth failed"
       if (sawNetworkError) {
-        authLog("🌐 Supabase unreachable — returning unavailable");
+        authLog("Supabase unreachable, returning unavailable");
         return { user: null, unavailable: true };
       }
-      authLog("🔴 No valid user found");
+      authLog("No valid user found");
       return { user: null };
     }
 
@@ -230,13 +228,13 @@ export async function isAuthenticatedWithRefresh(
       .single();
 
     if (dbError) {
-      // Network failure fetching the profile — do NOT treat as unauthenticated.
+      // Network failure fetching the profile: do NOT treat as unauthenticated.
       if (isNetworkError(dbError)) {
-        authLog("🌐 User-profile fetch unreachable — returning unavailable");
+        authLog("User-profile fetch unreachable, returning unavailable");
         return { user: null, unavailable: true };
       }
 
-      authError("🔴 Error fetching user data:", dbError);
+      authError("Error fetching user data:", dbError);
       const basicUser: AuthenticatedUser = {
         id: user.id,
         email: user.email!,
@@ -262,7 +260,7 @@ export async function isAuthenticatedWithRefresh(
       is_subscription_active: isSubscriptionActive,
     };
 
-    authLog("✅ User authenticated:", {
+    authLog("User authenticated:", {
       id: user.id,
       tier: authenticatedUser.subscription_tier,
       isActive: isSubscriptionActive,
@@ -271,12 +269,12 @@ export async function isAuthenticatedWithRefresh(
 
     return { user: authenticatedUser, newTokens };
   } catch (error) {
-    // ✅ If the outer catch fires due to a network issue, mark unavailable.
+    // If the outer catch fires due to a network issue, mark unavailable.
     if (isNetworkError(error)) {
-      authError("🌐 Auth threw network error — returning unavailable");
+      authError("Auth threw network error, returning unavailable");
       return { user: null, unavailable: true };
     }
-    authError("🔴 Auth error:", error);
+    authError("Auth error:", error);
     return { user: null };
   }
 }
@@ -315,9 +313,9 @@ export function createAuthResponse(data: any, second?: any) {
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: 60 * 60 * 24 * 30, // FIX: was 7 days; the login route uses 30
     });
-    authLog("🔄 New tokens set in response");
+    authLog("New tokens set in response");
   }
 
   return response;
@@ -327,8 +325,8 @@ export async function requireAuth(req: NextRequest) {
   const { user, newTokens, unavailable } =
     await isAuthenticatedWithRefresh(req);
 
-  // ✅ Supabase unreachable → 503 with retryable: true.
-  //    Callers should NOT log the user out on this.
+  // Supabase unreachable -> 503 with retryable: true.
+  // Callers should NOT log the user out on this.
   if (unavailable) {
     return {
       authenticated: false as const,
@@ -373,12 +371,12 @@ export async function hasRequiredTier(
   user: AuthenticatedUser | null;
   newTokens?: AuthResult["newTokens"];
   error?: string;
-  unavailable?: boolean; // ✅ NEW
+  unavailable?: boolean;
 }> {
   const { user, newTokens, unavailable } =
     await isAuthenticatedWithRefresh(req);
 
-  // ✅ Propagate the unavailable flag so callers can 503 instead of 401.
+  // Propagate the unavailable flag so callers can 503 instead of 401.
   if (unavailable) {
     return {
       hasAccess: false,
@@ -469,12 +467,12 @@ export async function checkFeatureAccess(
   newTokens?: AuthResult["newTokens"];
   limit?: number;
   error?: string;
-  unavailable?: boolean; // ✅ NEW
+  unavailable?: boolean;
 }> {
   const { user, newTokens, unavailable } =
     await isAuthenticatedWithRefresh(req);
 
-  // ✅ 503 path — Supabase unreachable.
+  // 503 path: Supabase unreachable.
   if (unavailable) {
     return {
       hasAccess: false,
@@ -555,7 +553,7 @@ export async function checkFeatureAccess(
   } catch (error: any) {
     authError("Error in checkFeatureAccess:", error);
 
-    // ✅ Network error during feature lookup → unavailable, not blocked.
+    // Network error during feature lookup -> unavailable, not blocked.
     if (isNetworkError(error)) {
       return {
         hasAccess: false,

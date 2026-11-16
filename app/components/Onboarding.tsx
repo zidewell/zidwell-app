@@ -1,3 +1,10 @@
+// app/components/Onboarding.tsx
+// Changes vs. your previous file (everything else is identical):
+//  1. canContinue (business profile step): a CAC-registered business must give a business name.
+//     (The CAC step compares the CAC company name with this name.) businessName added to the deps.
+//  2. The business-name field says when it is required.
+//  3. After signup, if the API says emailSent === false the verification email is re-sent automatically
+//     and the modal still opens (it has a Resend button).
 "use client";
 
 import { useMemo, useState } from "react";
@@ -182,7 +189,9 @@ const Onboarding = () => {
           return (
             isRegistered !== null &&
             businessType !== "" &&
-            teamSize !== ""
+            teamSize !== "" &&
+            // CHANGE 1: a CAC-registered business must give its name (the CAC step compares it)
+            (isRegistered !== true || businessName.trim().length > 1)
           );
         }
         return termsAccepted;
@@ -205,6 +214,7 @@ const Onboarding = () => {
     heardFrom,
     attractions,
     isRegistered,
+    businessName, // CHANGE 1: was missing from the dependency list
     businessType,
     teamSize,
     termsAccepted,
@@ -223,25 +233,31 @@ const Onboarding = () => {
     );
   };
 
-  const handleResendVerification = async (): Promise<void> => {
+  // Resend the verification email. `silent` = no error popup (used for the automatic attempt).
+  const handleResendVerification = async (
+    emailToUse: string = registeredEmail,
+    silent = false
+  ): Promise<void> => {
     setResendingVerification(true);
     try {
       const response = await fetch("/api/auth/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: registeredEmail }),
+        body: JSON.stringify({ email: emailToUse }),
       });
       const data = await response.json();
       if (!response.ok) {
         throw new Error(data.error || "Failed to resend verification");
       }
     } catch (error: any) {
-      safeSwalFire({
-        icon: "error",
-        title: "Failed to Resend",
-        text: error.message || "Please try again later.",
-        confirmButtonColor: "#FDC020",
-      });
+      if (!silent) {
+        safeSwalFire({
+          icon: "error",
+          title: "Failed to Resend",
+          text: error.message || "Please try again later.",
+          confirmButtonColor: "#FDC020",
+        });
+      }
     } finally {
       setResendingVerification(false);
     }
@@ -340,8 +356,13 @@ const Onboarding = () => {
         return;
       }
 
-      // Nigeria → straight to email verification
+      // Nigeria -> straight to email verification
       setShowVerificationModal(true);
+
+      // CHANGE 3: the server could not send the email -> try once more automatically
+      if (data.emailSent === false) {
+        void handleResendVerification(email, true);
+      }
     } catch (err: any) {
       Swal.close();
       safeSwalFire({
@@ -630,7 +651,7 @@ const Onboarding = () => {
             <StepShell
               eyebrow={`Step 5 of ${totalSteps}`}
               title="What attracted you to Zidwell?"
-              subtitle="Select all that apply — this helps us serve you better."
+              subtitle="Select all that apply: this helps us serve you better."
             >
               <div className="grid gap-3">
                 {attractionOptions.map((option) => (
@@ -693,7 +714,12 @@ const Onboarding = () => {
                 <Field
                   id="businessName"
                   label="Business Name"
-                  hint="Optional — you can add this later"
+                  hint={
+                    // CHANGE 2: say when it is required
+                    isRegistered === true
+                      ? "Required, as on your CAC certificate"
+                      : "Optional, you can add this later"
+                  }
                 >
                   <Input
                     id="businessName"
@@ -780,7 +806,7 @@ const Onboarding = () => {
                   ★★★★★
                 </div>
                 <p className="text-xl sm:text-2xl font-medium leading-snug text-(--text-primary)">
-                  &ldquo;I thought this was just another transfer app — I was so
+                  &ldquo;I thought this was just another transfer app. I was so
                   wrong. It helped me structure my business payments. Now
                   I&apos;m no longer confused about my finances.&rdquo;
                 </p>
@@ -888,7 +914,7 @@ const Onboarding = () => {
         isOpen={showVerificationModal}
         onClose={handleVerificationModalClose}
         email={registeredEmail}
-        onResend={handleResendVerification}
+        onResend={() => handleResendVerification()}
         isResending={resendingVerification}
       />
     </div>

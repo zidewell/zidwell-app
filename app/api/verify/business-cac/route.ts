@@ -1,161 +1,169 @@
 // app/api/verify/business-cac/route.ts
-import { NextRequest, NextResponse } from "next/server";
-import {
-  isAuthenticatedWithRefresh,
-  createAuthResponse,
-} from "@/lib/auth-check-api";
+// NOTE: this verifies the company EXISTS. It does not yet prove the user OWNS it
+// (director/proprietor match). Add that once you have a sample CAC response.
+//
+// Existing business accounts can alternatively declare "not CAC-registered"
+// ({ notRegistered: true }). That is logged and treated like an unregistered signup
+// (standard account, extra review on large transactions).
+import { verifyRoute } from "@/lib/api/verify-route";
+import { getKycStatus } from "@/lib/kyc/status";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { verifyCACBasic } from "@/lib/prembly";
 import { compareNames } from "@/lib/name-match";
-import { checkAndIncrement, CAC_RATE_LIMIT } from "@/lib/rate-limit-verify";
-import type { Database } from "@/types/supabase";
+import { checkAndIncrement, refundAttempt, CAC_RATE_LIMIT } from "@/lib/kyc/rate-limit-verify";
 
-type BusinessUpdate = Database["public"]["Tables"]["businesses"]["Update"];
-type UserUpdate = Database["public"]["Tables"]["users"]["Update"];
+export const maxDuration = 60;
 
 const NAME_MATCH_THRESHOLD = 0.6;
+const BIZ_COLS =
+  "id, user_id, business_name, signup_business_name, cac_verified, verification_logs, cac_number";
 
-const debug = (label: string, data?: any) =>
-  console.log(`[/verify/business-cac] ${label}`, data ?? "");
+export const POST = verifyRoute(async ({ user, req, respond }) => {
+  const db = getSupabaseAdmin() as any;
+  const userId = user.id;
+  const body = (await req.json().catch(() => ({}))) as { rcNumber?: string; notRegistered?: boolean };
 
-export async function POST(req: NextRequest) {
-  try {
-    const { user, newTokens } = await isAuthenticatedWithRefresh(req);
-    if (!user) {
-      return NextResponse.json(
-        { error: "Your session has expired. Please log in again.", code: "SESSION_EXPIRED" },
-        { status: 401 }
-      );
-    }
+  const st = await getKycStatus(userId);
+  if (st.blocked) {
+    return respond(
+      { error: "Verification isn't available in your region yet.", code: "REGION_UNSUPPORTED" },
+      403,
+    );
+  }
+  if (st.steps.business === "locked") {
+    return respond(
+      { error: "Please finish the earlier steps first.", code: "STEP_LOCKED", step: st.next },
+      409,
+    );
+  }
 
-    const userId = user.id;
-    const body = await req.json().catch(() => ({}));
-    const { rcNumber } = body as { rcNumber?: string };
-
-    if (!rcNumber || !rcNumber.trim()) {
-      return NextResponse.json(
-        { error: "Please enter your CAC registration number.", code: "MISSING_RC" },
-        { status: 400 }
-      );
-    }
-
-    const cleanedRc = rcNumber.trim().toUpperCase().replace(/^(RC|BN|IT|LP|LLP)/, "");
-
-    const supabase = getSupabaseAdmin();
-
-    // ─── Load business + idempotency ───
-    const { data: business, error: bizErr } = await supabase
+  // find or create the business row (older accounts may not have one)
+  let { data: business } = await db.from("businesses").select(BIZ_COLS).eq("user_id", userId).maybeSingle();
+  if (!business) {
+    const { data: created } = await db
       .from("businesses")
-      .select(
-        "id, user_id, business_name, signup_business_name, cac_verified, verification_logs, cac_number"
-      )
-      .eq("user_id", userId)
-      .maybeSingle();
+      .insert({ user_id: userId, business_name: "Unnamed business" })
+      .select(BIZ_COLS)
+      .single();
+    business = created;
+  }
+  if (!business) {
+    return respond(
+      { error: "Business record not found. Please contact support.", code: "BUSINESS_NOT_FOUND" },
+      404,
+    );
+  }
 
-    if (bizErr || !business) {
-      return NextResponse.json(
-        { error: "Business record not found. Complete signup first.", code: "BUSINESS_NOT_FOUND" },
-        { status: 404 }
-      );
+  const logs: any[] = Array.isArray(business.verification_logs) ? business.verification_logs : [];
+  const keepLogs = (extra: any) => [...logs, extra].slice(-20);
+
+  // ── Existing business account that is not CAC-registered ──
+  if (body.notRegistered === true) {
+    if (!st.canDeclareUnregistered) {
+      return respond({ error: "This option isn't available for your account.", code: "NOT_ALLOWED" }, 403);
     }
+    await db
+      .from("businesses")
+      .update({
+        is_registered: false,
+        verification_status: "unregistered",
+        verification_logs: keepLogs({
+          step: "cac",
+          status: "declared_unregistered",
+          timestamp: new Date().toISOString(),
+        }),
+      })
+      .eq("id", business.id);
+    await db.from("users").update({ is_business_registered: false }).eq("id", userId);
+    return respond({ success: true, declaredUnregistered: true });
+  }
 
-    if (business.cac_verified) {
-      const cachedName = business.business_name || "Business";
-      const resp = {
-        success: true,
-        verifiedBusinessName: cachedName,
-        nameMatched: true,
-        nameMismatch: false,
-        cached: true,
-      };
-      if (newTokens) return createAuthResponse(resp, { status: 200, newTokens });
-      return NextResponse.json(resp);
-    }
+  // ── CAC number ──
+  const m = String(body.rcNumber ?? "")
+    .trim()
+    .toUpperCase()
+    .match(/^(RC|BN|IT|LP|LLP)?\s*(\d{3,9})$/);
+  if (!m) {
+    return respond({ error: "Enter a valid CAC number, e.g. RC1234567.", code: "INVALID_RC" }, 400);
+  }
+  const companyType = (m[1] ?? "RC") as "RC" | "BN" | "IT" | "LP" | "LLP";
+  const cleanedRc = m[2];
 
-    // ─── Rate limit ───
-    const rate = await checkAndIncrement(userId, "cac", CAC_RATE_LIMIT);
-    if (!rate.allowed) {
-      return NextResponse.json(
-        {
-          error: `Too many CAC attempts. Please try again in ${Math.ceil(
-            (rate.retryAfterSeconds || 0) / 60
-          )} minutes.`,
-          code: "RATE_LIMITED",
-          retryAfterSeconds: rate.retryAfterSeconds,
-        },
-        { status: 429 }
-      );
-    }
-
-    // ─── Call Prembly ───
-    const result = await verifyCACBasic({ rcNumber: cleanedRc, companyType: "RC" });
-
-    if (!result.ok) {
-      debug("CAC failed", result.error);
-
-      const logs: any[] = Array.isArray(business.verification_logs)
-        ? business.verification_logs
-        : [];
-      await supabase
-        .from("businesses")
-        .update({
-          verification_logs: [
-            ...logs,
-            {
-              step: "cac",
-              provider: "prembly",
-              status: "failed",
-              rc_number: cleanedRc,
-              message: result.error,
-              timestamp: new Date().toISOString(),
-            },
-          ],
-        })
-        .eq("id", business.id);
-
-      const lowerErr = (result.error || "").toLowerCase();
-      let message = "We couldn't verify your CAC number. Please check it and try again.";
-      if (lowerErr.includes("not found") || lowerErr.includes("record")) {
-        message =
-          "We couldn't find a company with that RC number. Check the number on your CAC certificate.";
-      } else if (lowerErr.includes("inactive") || lowerErr.includes("dissolved")) {
-        message =
-          "The company on record appears inactive or dissolved. Please contact support.";
-      }
-
-      return NextResponse.json(
-        { error: message, code: "CAC_VERIFICATION_FAILED" },
-        { status: 400 }
-      );
-    }
-
-    const data: any = result.data || {};
-    const verification = result.verification;
-    const reference = verification?.reference ?? null;
-    const cacCompanyName = (data.company_name || "").trim();
-
-    // ─── Name reconciliation ───
-    const signupName = business.signup_business_name || business.business_name || "";
-    const nameResult = compareNames(signupName, cacCompanyName, {
-      stripCorporate: true,
-      threshold: NAME_MATCH_THRESHOLD,
+  if (business.cac_verified) {
+    return respond({
+      success: true,
+      verifiedBusinessName: business.business_name || "Business",
+      nameMatched: true,
+      nameMismatch: false,
+      cached: true,
     });
+  }
 
-    debug("CAC name reconciliation", {
-      signupName,
-      cacCompanyName,
-      score: nameResult.score,
-      matched: nameResult.matched,
-    });
+  const rate = await checkAndIncrement(userId, "cac", CAC_RATE_LIMIT);
+  if (!rate.allowed) {
+    return respond(
+      {
+        error: `Too many CAC attempts. Please try again in ${Math.ceil((rate.retryAfterSeconds || 60) / 60)} minutes.`,
+        code: "RATE_LIMITED",
+        retryAfterSeconds: rate.retryAfterSeconds,
+      },
+      429,
+    );
+  }
 
-    const verifiedBusinessName = (cacCompanyName || signupName || "").toUpperCase();
+  const result = await verifyCACBasic({ rcNumber: cleanedRc, companyType });
 
-    // ─── Save ───
-    const logs: any[] = Array.isArray(business.verification_logs)
-      ? business.verification_logs
-      : [];
+  if (result.down) {
+    await refundAttempt(userId, "cac");
+    return respond(
+      {
+        error: "Our verification partner is unavailable. Please try again in a minute.",
+        code: "PROVIDER_UNAVAILABLE",
+        retryable: true,
+      },
+      503,
+    );
+  }
 
-    const businessUpdate: BusinessUpdate = {
+  if (!result.ok) {
+    await db
+      .from("businesses")
+      .update({
+        verification_logs: keepLogs({
+          step: "cac",
+          provider: "prembly",
+          status: "failed",
+          rc_number: cleanedRc,
+          message: result.error,
+          timestamp: new Date().toISOString(),
+        }),
+      })
+      .eq("id", business.id);
+
+    const lowerErr = (result.error || "").toLowerCase();
+    let message = "We couldn't verify your CAC number. Please check it and try again.";
+    if (lowerErr.includes("not found") || lowerErr.includes("record")) {
+      message = "We couldn't find a company with that number. Check the number on your CAC certificate.";
+    } else if (lowerErr.includes("inactive") || lowerErr.includes("dissolved")) {
+      message = "The company on record appears inactive or dissolved. Please contact support.";
+    }
+    return respond({ error: message, code: "CAC_VERIFICATION_FAILED" }, 400);
+  }
+
+  const data: any = result.data || {};
+  const reference = result.verification?.reference ?? null;
+  const cacCompanyName = String(data.company_name || "").trim();
+
+  const signupName = business.signup_business_name || business.business_name || "";
+  const nameResult = compareNames(signupName, cacCompanyName, {
+    stripCorporate: true,
+    threshold: NAME_MATCH_THRESHOLD,
+  });
+  const verifiedBusinessName = (cacCompanyName || signupName || "").toUpperCase();
+
+  const { error: updateErr } = await db
+    .from("businesses")
+    .update({
       cac_number: data.rc_number || cleanedRc,
       rc_number: data.rc_number || cleanedRc,
       company_name: cacCompanyName || null,
@@ -170,63 +178,40 @@ export async function POST(req: NextRequest) {
       verification_reference: reference,
       verification_id: reference,
       is_registered: true,
-      // Overwrite with CAC-verified name
       business_name: verifiedBusinessName,
-      // Preserve original for audit
       signup_business_name: business.signup_business_name || business.business_name,
       name_mismatch: !nameResult.matched,
-      verification_logs: [
-        ...logs,
-        {
-          step: "cac",
-          provider: "prembly",
-          status: "success",
-          rc_number: data.rc_number || cleanedRc,
-          reference,
-          signup_business_name: signupName,
-          cac_verified_name: cacCompanyName,
-          name_match_score: Number(nameResult.score.toFixed(3)),
-          name_matched: nameResult.matched,
-          timestamp: new Date().toISOString(),
-        },
-      ],
-    };
+      verification_logs: keepLogs({
+        step: "cac",
+        provider: "prembly",
+        status: "success",
+        rc_number: data.rc_number || cleanedRc,
+        reference,
+        signup_business_name: signupName,
+        cac_verified_name: cacCompanyName,
+        name_match_score: Number(nameResult.score.toFixed(3)),
+        name_matched: nameResult.matched,
+        timestamp: new Date().toISOString(),
+      }),
+    })
+    .eq("id", business.id);
 
-    const { error: updateErr } = await supabase
-      .from("businesses")
-      .update(businessUpdate)
-      .eq("id", business.id);
-
-    if (updateErr) {
-      console.error("[/verify/business-cac] Update error:", updateErr);
-      return NextResponse.json(
-        { error: "We couldn't save your CAC verification. Please try again.", code: "DB_UPDATE_FAILED" },
-        { status: 500 }
-      );
-    }
-
-    // ─── Mirror on users ───
-    const userUpdate: UserUpdate = { is_business_registered: true };
-    await supabase.from("users").update(userUpdate).eq("id", userId);
-
-    const responseBody = {
-      success: true,
-      verifiedBusinessName,
-      companyStatus: data.company_status || null,
-      nameMatched: nameResult.matched,
-      nameMismatch: !nameResult.matched,
-      reference,
-    };
-
-    if (newTokens) {
-      return createAuthResponse(responseBody, { status: 200, newTokens });
-    }
-    return NextResponse.json(responseBody);
-  } catch (err: any) {
-    console.error("[/verify/business-cac] Exception:", err.message);
-    return NextResponse.json(
-      { error: "Something went wrong. Please try again.", code: "UNEXPECTED_ERROR" },
-      { status: 500 }
+  if (updateErr) {
+    console.error("[verify/business-cac] update error:", updateErr.message);
+    return respond(
+      { error: "We couldn't save your CAC verification. Please try again.", code: "DB_UPDATE_FAILED", retryable: true },
+      500,
     );
   }
-}
+
+  await db.from("users").update({ is_business_registered: true }).eq("id", userId);
+
+  return respond({
+    success: true,
+    verifiedBusinessName,
+    companyStatus: data.company_status || null,
+    nameMatched: nameResult.matched,
+    nameMismatch: !nameResult.matched,
+    reference,
+  });
+});

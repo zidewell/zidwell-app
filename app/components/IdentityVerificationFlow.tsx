@@ -1,12 +1,11 @@
+// app/components/IdentityVerificationFlow.tsx
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import confetti from "canvas-confetti";
-import { fetchWithRetry, isNetworkError } from "@/lib/fetch-with-retry"; 
 import {
   Check,
-  ShieldCheck,
   Building2,
   Lock,
   Copy,
@@ -14,8 +13,9 @@ import {
   AlertCircle,
   Info,
   WifiOff,
-  IdCard,
   BadgeCheck,
+  Clock,
+  Globe2,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -24,9 +24,13 @@ import SelfieCapture from "./SelfieCapture";
 import { useUserContextData } from "@/app/context/userData";
 import Swal from "sweetalert2";
 import { cn } from "@/lib/utils";
+import { api, ApiError, fetchKycStatus } from "@/lib/kyc/api-client"; 
+import { compressSelfie } from "@/lib/image-compress";
+import type { KycStatus } from "@/lib/kyc/status";
 
-type Step = 1 | 2 | 3 | "provisioning" | "success";
-type IdType = "bvn" | "nin";
+// The SERVER decides which step is next (GET /api/verify/status).
+// This component only renders it and never infers progress from client state.
+type Step = "loading" | 1 | 2 | 3 | "provisioning" | "success" | "review" | "region";
 
 interface AccountDetails {
   accountNumber: string;
@@ -36,66 +40,44 @@ interface AccountDetails {
   accountType: string;
 }
 
-interface ApiError {
-  error: string;
-  code?: string;
-  retryable?: boolean;
-  step?: "identity" | "pin" | "cac";
-}
-
-function parseApiError(err: any): ApiError {
-  if (err?.message) {
-    try {
-      const parsed = JSON.parse(err.message);
-      if (parsed?.error) return parsed as ApiError;
-    } catch {}
-    return { error: err.message };
-  }
-  if (typeof err === "string") return { error: err };
-  return { error: "Something went wrong. Please try again." };
-}
-
-const debug = (label: string, data?: any) => {
-  console.log(`[IdentityFlow] ${label}`, data ?? "");
-};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const IdentityVerificationFlow = () => {
   const router = useRouter();
   const { userData, setUserData } = useUserContextData();
 
-  const isBusiness = userData?.purpose === "business";
-  const isRegisteredBusiness =
-    isBusiness && userData?.is_business_registered === true;
-  const totalSteps = isRegisteredBusiness ? 3 : 2;
+  const [step, setStep] = useState<Step>("loading");
+  const [kyc, setKyc] = useState<KycStatus | null>(null);
+  // Steps this user actually has to do, fixed on first load. An existing customer sees "Step 1 of 1".
+  type PlanKey = "identity" | "pin" | "business";
+  const [plan, setPlan] = useState<PlanKey[] | null>(null);
+  const legacyRef = useRef(false); // existing customer: verify only, no PIN / account creation
+  const totalSteps = plan?.length || 2;
+  const stepKey: Record<number, PlanKey> = { 1: "identity", 2: "pin", 3: "business" };
 
-  const [step, setStep] = useState<Step>(1);
-
-  // Step 1 — Identity
-  const [idType, setIdType] = useState<IdType>("bvn");
+  // Step 1: identity (BVN only)
   const [idNumber, setIdNumber] = useState("");
   const [selfie, setSelfie] = useState<string | null>(null);
   const [identityLoading, setIdentityLoading] = useState(false);
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [verifiedName, setVerifiedName] = useState<string | null>(null);
-  const [faceConfidence, setFaceConfidence] = useState<number | null>(null);
   const [nameMatched, setNameMatched] = useState<boolean | null>(null);
   const [showNameConfirmation, setShowNameConfirmation] = useState(false);
 
-  // Step 2 — PIN
+  // Step 2: PIN
   const [pin, setPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinLoading, setPinLoading] = useState(false);
 
-  // Step 3 — CAC
+  // Step 3: CAC
   const [rcNumber, setRcNumber] = useState("");
   const [cacLoading, setCacLoading] = useState(false);
   const [cacError, setCacError] = useState<string | null>(null);
-  const [cacAttempts, setCacAttempts] = useState(0);
   const [verifiedBusinessName, setVerifiedBusinessName] = useState<string | null>(null);
   const [showBusinessConfirmation, setShowBusinessConfirmation] = useState(false);
 
-  // Provisioning / Success
+  // Provisioning / success
   const [account, setAccount] = useState<AccountDetails | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -103,59 +85,63 @@ const IdentityVerificationFlow = () => {
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [retryAction, setRetryAction] = useState<(() => void) | null>(null);
 
-  const processedRef = useRef(false);
-
-  const clearLocalProgress = () => {
-    if (typeof window === "undefined") return;
-    sessionStorage.removeItem("zidwell:verification:progress");
+  // ─── Server-driven navigation ───
+  const applyStatus = (s: KycStatus) => {
+    setKyc(s);
+    if (s.legacy) legacyRef.current = true;
+    setPlan(
+      (p) =>
+        p ??
+        (["identity", "pin", "business"] as PlanKey[]).filter(
+          (k) => s.steps[k] === "todo" || s.steps[k] === "locked",
+        ),
+    );
+    if (s.complete) {
+      if (legacyRef.current) {
+        Swal.fire({
+          icon: "success",
+          title: "Identity verified",
+          text: "Your account is all set.",
+          timer: 1800,
+          showConfirmButton: false,
+        });
+      }
+      router.replace("/dashboard");
+      return;
+    }
+    if (s.blocked === "region") return setStep("region");
+    if (s.steps.identity === "review") return setStep("review");
+    if (s.next === "identity") return setStep(1);
+    if (s.next === "pin") return setStep(2);
+    if (s.next === "business") return setStep(3);
+    if (s.next === "account") return void runProvisioning();
   };
 
-  // Already verified guard
+  const loadStatus = async () => {
+    setNetworkError(null);
+    try {
+      applyStatus(await fetchKycStatus());
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "SESSION_EXPIRED") {
+        router.replace("/auth/login");
+        return;
+      }
+      setNetworkError(err.message);
+      setRetryAction(() => loadStatus);
+    }
+  };
+
+  // Runs ONCE on mount. (Not on userData changes: that caused the skipped confirmation screen.)
   useEffect(() => {
-    if (!userData) return;
-    const isFullyVerified =
-      userData.bvnVerification === "verified" &&
-      (userData.bank78Verified === true || userData.verificationCompleted === true);
-    if (isFullyVerified) {
-      router.replace("/dashboard");
-    }
+    void loadStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userData]);
+  }, []);
 
-  // Resume guard
-  useEffect(() => {
-    if (!userData || processedRef.current) return;
-    if (step !== 1) return;
-
-    const identityDone = userData.bvnVerification === "verified";
-    const pinDone = userData.pinSet === true;
-    const accountDone =
-      userData.bank78Verified === true || userData.verificationCompleted === true;
-
-    if (identityDone && accountDone) {
-      router.replace("/dashboard");
-      return;
-    }
-
-    if (!identityDone) return;
-    if (!pinDone) {
-      setStep(2);
-      return;
-    }
-    if (isRegisteredBusiness) {
-      setStep(3);
-      return;
-    }
-    runProvisioning();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userData]);
-
-  // Success redirect
+  // After success: refresh profile, then go to the dashboard
   useEffect(() => {
     if (step !== "success") return;
-    clearLocalProgress();
     let cancelled = false;
-
     (async () => {
       try {
         const res = await fetch("/api/user/me", {
@@ -166,25 +152,32 @@ const IdentityVerificationFlow = () => {
           const fresh = await res.json();
           if (fresh?.id && !cancelled) setUserData(fresh);
         }
-      } catch (e) {
-        console.warn("[IdentityFlow] Post-success refresh failed:", e);
+      } catch {
+        /* non-fatal */
       } finally {
         if (!cancelled) router.replace("/dashboard");
       }
     })();
-
     return () => {
       cancelled = true;
     };
   }, [step, router, setUserData]);
 
-  // ─── Step 1: submit identity ───
+  const retryable = (err: ApiError, again: () => void) => {
+    if (err.code === "NETWORK" || err.retryable) {
+      setNetworkError(err.message);
+      setRetryAction(() => again);
+      return true;
+    }
+    return false;
+  };
+
+  // ─── Step 1: identity ───
   const handleVerifyIdentity = async () => {
     setIdentityError(null);
     setNetworkError(null);
-
     if (!/^\d{11}$/.test(idNumber)) {
-      setIdentityError(`${idType.toUpperCase()} must be exactly 11 digits.`);
+      setIdentityError("BVN must be exactly 11 digits.");
       return;
     }
     if (!selfie) {
@@ -194,90 +187,65 @@ const IdentityVerificationFlow = () => {
 
     setIdentityLoading(true);
     try {
-      const res = await fetchWithRetry("/api/verify/identity", {
+      const data = await api("/api/verify/identity", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          idType,
-          idNumber,
-          imageBase64: selfie,
-        }),
-        retries: 2,
-        timeoutMs: 30000,
+        body: JSON.stringify({ idType: "bvn", idNumber, imageBase64: selfie }),
+        timeoutMs: 60_000, // no automatic retry: the server charges per provider call
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(JSON.stringify(data));
-
-      const verified = data.verifiedName as string;
-      setVerifiedName(verified);
-      setFaceConfidence(data.faceConfidence ?? null);
+      setVerifiedName(data.verifiedName);
       setNameMatched(data.nameMatched ?? true);
-
-      setUserData({
-        ...userData,
-        bvnVerification: "verified",
-        identityVerified: true,
-        fullName: verified,
-      });
-
-      setIdentityLoading(false);
       setShowNameConfirmation(true);
-    } catch (err: any) {
-      setIdentityLoading(false);
-      if (isNetworkError(err)) {
-        setNetworkError("Connection lost. Check your internet and try again.");
-        setRetryAction(() => handleVerifyIdentity);
-        return;
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "UNDER_REVIEW" || err.code === "NEEDS_REVIEW") {
+        setStep("review");
+      } else if (err.code === "REGION_UNSUPPORTED") {
+        setStep("region");
+      } else if (!retryable(err, handleVerifyIdentity)) {
+        setIdentityError(err.message);
+        if (err.code === "LIVENESS_FAILED" || err.code === "FACE_MISMATCH") setSelfie(null); // force a retake
       }
-      const apiErr = parseApiError(err);
-      setIdentityError(apiErr.error);
+    } finally {
+      setIdentityLoading(false);
     }
   };
 
-  const handleNameConfirmed = () => {
+  const handleNameConfirmed = async () => {
     setShowNameConfirmation(false);
-    setStep(2);
+    setUserData({
+      ...userData,
+      bvnVerification: "verified",
+      identityVerified: true,
+      ...(legacyRef.current ? { verificationCompleted: true } : { fullName: verifiedName }),
+    });
+    try {
+      applyStatus(await fetchKycStatus());
+    } catch {
+      setStep(2); // identity is done on the server; PIN is always next
+    }
   };
 
   // ─── Step 2: PIN ───
   const handleSavePin = async () => {
     setPinError(null);
     setNetworkError(null);
-    if (!/^\d{4}$/.test(pin)) {
-      setPinError("PIN must be exactly 4 digits");
-      return;
-    }
-    if (pin !== confirmPin) {
-      setPinError("PINs do not match");
-      return;
-    }
+    if (!/^\d{4}$/.test(pin)) return setPinError("PIN must be exactly 4 digits");
+    if (pin !== confirmPin) return setPinError("PINs do not match");
 
     setPinLoading(true);
     try {
-      const res = await fetchWithRetry("/api/verify/pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ pin, confirmPin }),
-        retries: 2,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(JSON.stringify(data));
-
+      await api("/api/verify/pin", { method: "POST", body: JSON.stringify({ pin, confirmPin }) });
       setUserData({ ...userData, pinSet: true });
-      setPinLoading(false);
-      if (isRegisteredBusiness) setStep(3);
-      else await runProvisioning();
-    } catch (err: any) {
-      setPinLoading(false);
-      if (isNetworkError(err)) {
-        setNetworkError("Connection lost. Check your internet and try again.");
-        setRetryAction(() => handleSavePin);
-        return;
+      applyStatus(await fetchKycStatus());
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "PIN_ALREADY_SET") {
+        void loadStatus();
+      } else if (!retryable(err, handleSavePin)) {
+        setPinError(err.message);
       }
-      const apiErr = parseApiError(err);
-      setPinError(apiErr.error);
+    } finally {
+      setPinLoading(false);
     }
   };
 
@@ -285,73 +253,96 @@ const IdentityVerificationFlow = () => {
   const handleVerifyCAC = async () => {
     setCacError(null);
     setNetworkError(null);
-    if (!rcNumber.trim()) {
-      setCacError("Enter your RC number");
-      return;
-    }
+    if (!rcNumber.trim()) return setCacError("Enter your CAC number");
 
     setCacLoading(true);
     try {
-      const res = await fetchWithRetry("/api/verify/business-cac", {
+      const data = await api("/api/verify/business-cac", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({ rcNumber: rcNumber.trim() }),
-        retries: 2,
-        timeoutMs: 30000,
+        timeoutMs: 60_000,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(JSON.stringify(data));
-
       setVerifiedBusinessName(data.verifiedBusinessName || null);
-      setCacLoading(false);
       setShowBusinessConfirmation(true);
-    } catch (err: any) {
+    } catch (e) {
+      const err = e as ApiError;
+      if (!retryable(err, handleVerifyCAC)) {
+        setCacError(err.message);
+        if (err.code === "RATE_LIMITED") {
+          Swal.fire({
+            icon: "warning",
+            title: "Too many attempts",
+            text: err.message,
+            confirmButtonColor: "#FDC020",
+          });
+        }
+      }
+    } finally {
       setCacLoading(false);
-      if (isNetworkError(err)) {
-        setNetworkError("Connection lost. Check your internet and try again.");
-        setRetryAction(() => handleVerifyCAC);
-        return;
-      }
-      const apiErr = parseApiError(err);
-      const newAttempts = cacAttempts + 1;
-      setCacAttempts(newAttempts);
-      if (newAttempts >= 3) {
-        Swal.fire({
-          icon: "warning",
-          title: "CAC Verification Failed",
-          text:
-            apiErr.error ||
-            "We couldn't verify your CAC after 3 attempts. Please contact support.",
-          confirmButtonColor: "#FDC020",
-        });
-        setCacError(apiErr.error);
-        return;
-      }
-      setCacError(`${apiErr.error} (Attempt ${newAttempts}/3)`);
+    }
+  };
+
+  // Existing business account without a CAC number
+  const handleNotRegistered = async () => {
+    const ok = await Swal.fire({
+      icon: "question",
+      title: "Not CAC-registered?",
+      text: "Your account stays active as a standard business account, with extra review on large transactions. You can add a CAC number later.",
+      showCancelButton: true,
+      confirmButtonText: "Yes, not registered",
+      cancelButtonText: "Cancel",
+      confirmButtonColor: "#FDC020",
+    });
+    if (!ok.isConfirmed) return;
+    setCacError(null);
+    setCacLoading(true);
+    try {
+      await api("/api/verify/business-cac", {
+        method: "POST",
+        body: JSON.stringify({ notRegistered: true }),
+      });
+      applyStatus(await fetchKycStatus());
+    } catch (e) {
+      const err = e as ApiError;
+      if (!retryable(err, handleNotRegistered)) setCacError(err.message);
+    } finally {
+      setCacLoading(false);
     }
   };
 
   const handleBusinessConfirmed = async () => {
     setShowBusinessConfirmation(false);
-    await runProvisioning();
+    try {
+      applyStatus(await fetchKycStatus());
+    } catch {
+      void runProvisioning();
+    }
   };
 
-  // ─── Provisioning ───
+  // ─── Provisioning (polls while another request is creating the account) ───
   const runProvisioning = async () => {
     setStep("provisioning");
     setNetworkError(null);
     try {
-      const res = await fetchWithRetry("/api/verify/provision-account", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({}),
-        retries: 3,
-        timeoutMs: 30000,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(JSON.stringify(data));
+      let data: any = null;
+      for (let i = 0; i < 15 && !data; i++) {
+        try {
+          data = await api("/api/verify/provision-account", {
+            method: "POST",
+            body: "{}",
+            timeoutMs: 60_000,
+          });
+        } catch (e) {
+          if (e instanceof ApiError && e.code === "IN_PROGRESS") {
+            await sleep(2000);
+            continue;
+          }
+          throw e;
+        }
+      }
+      if (!data) {
+        throw new ApiError(0, "TIMEOUT", "This is taking longer than usual. Tap retry.", true);
+      }
 
       setAccount({
         accountNumber: data.account.accountNumber,
@@ -360,47 +351,22 @@ const IdentityVerificationFlow = () => {
         provider: data.provider,
         accountType: data.accountType,
       });
-
-      setUserData({
-        ...userData,
-        ...(data.updates || {}),
-        verificationCompleted: true,
-        identityVerified: true,
-        bvnVerification: "verified",
-        bankName: data.account.bankName,
-        bankAccountName: data.account.accountName,
-        bankAccountNumber: data.account.accountNumber,
-      });
-
+      setUserData({ ...userData, ...(data.updates || {}) });
       triggerConfetti();
       setStep("success");
-    } catch (err: any) {
-      if (isNetworkError(err)) {
-        setNetworkError(
-          "Connection lost while creating your account. Your progress is safe — tap retry to continue."
-        );
-        setRetryAction(() => runProvisioning);
-        setStep("provisioning");
-        return;
-      }
-      const apiErr = parseApiError(err);
-      if (apiErr.step === "pin") {
-        setStep(2);
-        setPinError(apiErr.error);
-        return;
-      }
-      if (apiErr.step === "identity") {
-        setStep(1);
-        setIdentityError(apiErr.error);
-        return;
-      }
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.step === "identity") return setStep(1);
+      if (err.step === "pin") return setStep(2);
+      if (err.step === "business") return setStep(3);
+      if (retryable(err, runProvisioning)) return;
       Swal.fire({
         icon: "error",
         title: "Account Creation Failed",
-        text: apiErr.error || "Please try again in a moment.",
+        text: err.message,
         confirmButtonColor: "#FDC020",
       });
-      setStep(isRegisteredBusiness ? 3 : 2);
+      void loadStatus();
     }
   };
 
@@ -421,11 +387,33 @@ const IdentityVerificationFlow = () => {
       await navigator.clipboard.writeText(account.accountNumber);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {}
+    } catch {
+      /* ignore */
+    }
   };
 
-  const stepNumber = typeof step === "number" ? step : totalSteps;
+  const stepNumber =
+    typeof step === "number"
+      ? Math.max(1, (plan?.indexOf(stepKey[step]) ?? step - 1) + 1)
+      : totalSteps;
+
+  const moreAfterPin = kyc?.steps.business === "todo" || kyc?.steps.business === "locked";
+  const pinLabel = moreAfterPin
+    ? "Continue"
+    : kyc?.steps.account === "done"
+      ? "Finish"
+      : "Finish & Create Account";
   const pct = (stepNumber / totalSteps) * 100;
+
+  const errorBox = (msg: string) => (
+    <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30">
+      <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0 mt-0.5" />
+      <p className="text-sm text-red-600 dark:text-red-400">{msg}</p>
+    </div>
+  );
+
+  const primaryBtn =
+    "w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 disabled:opacity-50 cursor-pointer";
 
   return (
     <div className="space-y-10">
@@ -433,10 +421,10 @@ const IdentityVerificationFlow = () => {
         <div className="space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="font-semibold text-(--color-accent-yellow) uppercase tracking-widest text-xs">
-              Step {step} of {totalSteps}
+              Step {stepNumber} of {totalSteps}
             </span>
             <span className="text-(--text-secondary) tabular-nums">
-              {step} / {totalSteps}
+              {stepNumber} / {totalSteps}
             </span>
           </div>
           <div className="h-2 w-full bg-(--bg-secondary) rounded-full overflow-hidden">
@@ -456,9 +444,10 @@ const IdentityVerificationFlow = () => {
             {retryAction && (
               <button
                 onClick={() => {
+                  const fn = retryAction;
                   setNetworkError(null);
                   setRetryAction(null);
-                  retryAction();
+                  fn();
                 }}
                 className="text-sm font-semibold text-(--color-accent-yellow) hover:underline cursor-pointer"
               >
@@ -469,96 +458,122 @@ const IdentityVerificationFlow = () => {
         </div>
       )}
 
-      {/* STEP 1 — IDENTITY */}
+      {kyc?.mode === "mock" && step === 1 && (
+        <div className="p-4 rounded-lg bg-purple-500/10 border border-purple-500/30 text-sm text-(--text-primary) space-y-1">
+          <p className="font-semibold">TEST MODE: no real verification happens.</p>
+          <p>
+            Success: <code>22222222222</code> · Name mismatch: <code>22222222223</code> · Face mismatch:{" "}
+            <code>22222222224</code> · Invalid BVN: <code>22222222225</code> · Provider down:{" "}
+            <code>22222222226</code> · Liveness fail: <code>22222222227</code>
+          </p>
+        </div>
+      )}
+
+      {/* LOADING */}
+      {step === "loading" && !networkError && (
+        <div className="flex justify-center py-20">
+          <Loader2 className="h-8 w-8 animate-spin text-(--color-accent-yellow)" />
+        </div>
+      )}
+
+      {/* REGION (BVN is Nigeria-only) */}
+      {step === "region" && (
+        <div className="text-center space-y-4 py-12">
+          <div className="mx-auto h-16 w-16 rounded-full bg-(--color-accent-yellow)/20 flex items-center justify-center">
+            <Globe2 className="h-8 w-8 text-(--color-accent-yellow)" />
+          </div>
+          <h1 className="text-3xl font-bold text-(--text-primary)">Coming soon to your region</h1>
+          <p className="text-(--text-secondary) max-w-md mx-auto">
+            Account verification currently needs a Nigerian BVN. Invoicing, bookkeeping and the other
+            business tools are available to you now.
+          </p>
+          <Button onClick={() => router.push("/dashboard")} className={primaryBtn}>
+            Go to dashboard
+          </Button>
+        </div>
+      )}
+
+      {/* UNDER REVIEW */}
+      {step === "review" && (
+        <div className="text-center space-y-4 py-12">
+          <div className="mx-auto h-16 w-16 rounded-full bg-(--color-accent-yellow)/20 flex items-center justify-center">
+            <Clock className="h-8 w-8 text-(--color-accent-yellow)" />
+          </div>
+          <h1 className="text-3xl font-bold text-(--text-primary)">We&apos;re reviewing your details</h1>
+          <p className="text-(--text-secondary) max-w-md mx-auto">
+            The name on your BVN differs a lot from the name you signed up with, so our team is taking a
+            quick look. We&apos;ll email you as soon as it&apos;s done.
+          </p>
+          <Button
+            onClick={() => router.push("/dashboard")}
+            variant="outline"
+            className="w-full h-12 squircle-md text-sm font-medium border-(--border-color) text-(--text-primary) hover:bg-(--bg-secondary) cursor-pointer"
+          >
+            Back to dashboard
+          </Button>
+        </div>
+      )}
+
+      {/* STEP 1: IDENTITY */}
       {step === 1 && !showNameConfirmation && (
         <div className="space-y-8">
           <div className="space-y-3">
             <h1 className="text-4xl sm:text-5xl font-bold leading-[1.05] text-(--text-primary)">
-              Verify your identity
+              {legacyRef.current ? "Re-verify your identity" : "Verify your identity"}
             </h1>
             <p className="text-lg text-(--text-secondary) max-w-xl">
-              Enter your BVN or NIN and take a selfie. We&apos;ll match your
-              face to the photo on file.
+              {legacyRef.current
+                ? "We're upgrading account security. Your account, balance and history stay exactly as they are. Enter your BVN and take a live selfie to re-verify."
+                : "Enter your BVN and take a live selfie. We'll match your face to the photo on file."}
             </p>
           </div>
 
           <div className="squircle-lg bg-(--bg-primary) border border-(--border-color) p-6 sm:p-8 shadow-[var(--shadow-soft)] space-y-6">
-            {/* ID type toggle */}
-            <div className="space-y-2">
-              <Label className="text-(--text-primary)">Choose ID type</Label>
-              <div className="grid grid-cols-2 gap-2">
-                {(["bvn", "nin"] as IdType[]).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => {
-                      setIdType(t);
-                      setIdNumber("");
-                      setSelfie(null);        // ← force retake
-                      setIdentityError(null);
-                    }}
-                    disabled={identityLoading}
-                    className={cn(
-                      "h-12 squircle-md border-2 font-semibold text-sm transition-all cursor-pointer",
-                      idType === t
-                        ? "border-(--color-accent-yellow) bg-(--color-accent-yellow)/5 text-(--text-primary)"
-                        : "border-(--border-color) bg-(--bg-primary) text-(--text-secondary) hover:border-(--text-secondary)/40"
-                    )}
-                  >
-                    {t.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* ID number */}
             <div className="space-y-2">
               <Label htmlFor="idNumber" className="text-(--text-primary)">
-                {idType.toUpperCase()} Number
+                BVN Number
               </Label>
               <Input
                 id="idNumber"
                 inputMode="numeric"
                 maxLength={11}
                 value={idNumber}
-                onChange={(e) => setIdNumber(e.target.value.replace(/\D/g, ""))}
+                onChange={(e) => {
+                  setIdNumber(e.target.value.replace(/\D/g, ""));
+                  setIdentityError(null);
+                }}
                 placeholder="Enter 11 digits"
                 disabled={identityLoading}
                 className="h-14 squircle-md px-5 text-base tracking-widest border-(--border-color) bg-(--bg-secondary) text-(--text-primary)"
               />
+              <p className="text-xs text-(--text-secondary)">Dial *565*0# on your registered phone to see your BVN.</p>
             </div>
 
-            {/* Selfie */}
             <div className="space-y-2">
               <Label className="text-(--text-primary)">Selfie</Label>
               <SelfieCapture
-                onCapture={(d) => setSelfie(d)}
+                onCapture={async (d: string) => setSelfie(await compressSelfie(d).catch(() => d))}
                 onClear={() => setSelfie(null)}
                 disabled={identityLoading}
                 cameraEnabled={idNumber.length === 11}
-                disabledHint="Enter your 11-digit ID number above to enable the camera."
+                disabledHint="Enter your 11-digit BVN above to enable the camera."
               />
             </div>
 
             <div className="flex items-start gap-2 p-3 rounded-lg bg-(--color-accent-yellow)/10 border border-(--color-accent-yellow)/30">
               <Info className="h-4 w-4 text-(--color-accent-yellow) flex-shrink-0 mt-0.5" />
               <p className="text-sm text-(--text-primary)">
-                Ensure good lighting and a clear view of your face. Your selfie
-                is compared to the photo on file for your {idType.toUpperCase()}.
+                Use good lighting, face the camera and take the selfie live. Photos of screens or printed
+                photos are rejected.
               </p>
             </div>
 
-            {identityError && (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30">
-                <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0 mt-0.5" />
-                <p className="text-sm text-red-600 dark:text-red-400">{identityError}</p>
-              </div>
-            )}
+            {identityError && errorBox(identityError)}
 
             <Button
               onClick={handleVerifyIdentity}
               disabled={identityLoading || idNumber.length !== 11 || !selfie}
-              className="w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className={primaryBtn}
             >
               {identityLoading ? (
                 <>
@@ -573,7 +588,7 @@ const IdentityVerificationFlow = () => {
         </div>
       )}
 
-      {/* STEP 1 — NAME CONFIRMATION */}
+      {/* STEP 1: NAME CONFIRMATION */}
       {step === 1 && showNameConfirmation && (
         <div className="space-y-8">
           <div className="space-y-3 text-center">
@@ -584,49 +599,35 @@ const IdentityVerificationFlow = () => {
               Identity verified
             </h1>
             <p className="text-lg text-(--text-secondary) max-w-xl mx-auto">
-              Here&apos;s the name on record. This is how your name will appear
-              across Zidwell.
+              Here&apos;s the name on record. This is how your name will appear across Zidwell.
             </p>
           </div>
 
           <div className="squircle-lg bg-(--bg-primary) border-2 border-(--color-lemon-green)/40 p-6 sm:p-8 space-y-5">
             <div className="space-y-1">
               <p className="text-sm font-medium text-(--text-secondary)">Verified Name</p>
-              <p className="text-2xl font-bold text-(--text-primary) tracking-tight">
-                {verifiedName}
-              </p>
+              <p className="text-2xl font-bold text-(--text-primary) tracking-tight">{verifiedName}</p>
             </div>
-
-            {faceConfidence !== null && (
-              <div className="space-y-1">
-                <p className="text-sm font-medium text-(--text-secondary)">Face Match Confidence</p>
-                <p className="text-lg font-semibold text-(--text-primary)">
-                  {faceConfidence.toFixed(2)}%
-                </p>
-              </div>
-            )}
-
             {nameMatched === false && (
               <div className="flex items-start gap-2 p-3 rounded-lg bg-(--color-accent-yellow)/10 border border-(--color-accent-yellow)/30">
                 <AlertCircle className="h-4 w-4 text-(--color-accent-yellow) flex-shrink-0 mt-0.5" />
                 <p className="text-sm text-(--text-primary)">
-                  The name on your ID is slightly different from what you entered
-                  at signup. Your account will use the ID-verified name above.
+                  The name on your BVN is slightly different from the name on your account.{" "}
+                  {legacyRef.current
+                    ? "Your account name will not change."
+                    : "Your account will use the BVN-verified name above."}
                 </p>
               </div>
             )}
           </div>
 
-          <Button
-            onClick={handleNameConfirmed}
-            className="w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 cursor-pointer"
-          >
+          <Button onClick={handleNameConfirmed} className={primaryBtn}>
             Continue
           </Button>
         </div>
       )}
 
-      {/* STEP 2 — PIN */}
+      {/* STEP 2: PIN */}
       {step === 2 && (
         <div className="space-y-8">
           <div className="space-y-3">
@@ -634,8 +635,8 @@ const IdentityVerificationFlow = () => {
               Create your transaction PIN
             </h1>
             <p className="text-lg text-(--text-secondary) max-w-xl">
-              You&apos;ll use this 4-digit PIN to authorize withdrawals and
-              payments. Don&apos;t share it with anyone.
+              You&apos;ll use this 4-digit PIN to authorize withdrawals and payments. Don&apos;t share it
+              with anyone.
             </p>
           </div>
 
@@ -646,69 +647,52 @@ const IdentityVerificationFlow = () => {
               </div>
               <div>
                 <h3 className="font-semibold text-(--text-primary)">Keep it memorable but private</h3>
-                <p className="text-sm text-(--text-secondary) mt-1">
-                  Avoid 1234, 0000, or your birth year.
-                </p>
+                <p className="text-sm text-(--text-secondary) mt-1">Avoid 1234, 0000, or your birth year.</p>
               </div>
             </div>
 
             <div className="space-y-4">
-              <div className="space-y-2">
-                <Label className="text-(--text-primary)">Transaction PIN</Label>
-                <Input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="••••"
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-                  disabled={pinLoading}
-                  className="h-14 squircle-md px-5 text-base tracking-[0.5em] text-center border-(--border-color) bg-(--bg-secondary) text-(--text-primary)"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-(--text-primary)">Confirm PIN</Label>
-                <Input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="••••"
-                  value={confirmPin}
-                  onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))}
-                  disabled={pinLoading}
-                  className="h-14 squircle-md px-5 text-base tracking-[0.5em] text-center border-(--border-color) bg-(--bg-secondary) text-(--text-primary)"
-                />
-              </div>
+              {[
+                { label: "Transaction PIN", value: pin, set: setPin },
+                { label: "Confirm PIN", value: confirmPin, set: setConfirmPin },
+              ].map((f) => (
+                <div key={f.label} className="space-y-2">
+                  <Label className="text-(--text-primary)">{f.label}</Label>
+                  <Input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="••••"
+                    value={f.value}
+                    onChange={(e) => f.set(e.target.value.replace(/\D/g, ""))}
+                    disabled={pinLoading}
+                    className="h-14 squircle-md px-5 text-base tracking-[0.5em] text-center border-(--border-color) bg-(--bg-secondary) text-(--text-primary)"
+                  />
+                </div>
+              ))}
             </div>
 
-            {pinError && (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30">
-                <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0 mt-0.5" />
-                <p className="text-sm text-red-600 dark:text-red-400">{pinError}</p>
-              </div>
-            )}
+            {pinError && errorBox(pinError)}
 
             <Button
               onClick={handleSavePin}
               disabled={pinLoading || pin.length !== 4 || confirmPin.length !== 4}
-              className="w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className={primaryBtn}
             >
               {pinLoading ? (
                 <>
                   <Loader2 className="h-5 w-5 mr-2 animate-spin" />
                   Saving...
                 </>
-              ) : isRegisteredBusiness ? (
-                "Continue"
               ) : (
-                "Finish & Create Account"
+                pinLabel
               )}
             </Button>
           </div>
         </div>
       )}
 
-      {/* STEP 3 — CAC */}
+      {/* STEP 3: CAC */}
       {step === 3 && !showBusinessConfirmation && (
         <div className="space-y-8">
           <div className="space-y-3">
@@ -726,15 +710,15 @@ const IdentityVerificationFlow = () => {
                 <Building2 className="h-6 w-6 text-(--color-accent-yellow)" />
               </div>
               <div>
-                <h3 className="font-semibold text-(--text-primary)">CAC / RC number</h3>
+                <h3 className="font-semibold text-(--text-primary)">CAC number</h3>
                 <p className="text-sm text-(--text-secondary) mt-1">
-                  Found on your CAC certificate. Format: RC1234567 or 1234567.
+                  Found on your CAC certificate, e.g. RC1234567 or BN1234567.
                 </p>
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label className="text-(--text-primary)">RC Number</Label>
+              <Label className="text-(--text-primary)">CAC Number</Label>
               <Input
                 placeholder="RC1234567"
                 value={rcNumber}
@@ -744,18 +728,9 @@ const IdentityVerificationFlow = () => {
               />
             </div>
 
-            {cacError && (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30">
-                <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0 mt-0.5" />
-                <p className="text-sm text-red-600 dark:text-red-400">{cacError}</p>
-              </div>
-            )}
+            {cacError && errorBox(cacError)}
 
-            <Button
-              onClick={handleVerifyCAC}
-              disabled={cacLoading || !rcNumber.trim()}
-              className="w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
+            <Button onClick={handleVerifyCAC} disabled={cacLoading || !rcNumber.trim()} className={primaryBtn}>
               {cacLoading ? (
                 <>
                   <Loader2 className="h-5 w-5 mr-2 animate-spin" />
@@ -765,11 +740,22 @@ const IdentityVerificationFlow = () => {
                 "Verify Business"
               )}
             </Button>
+
+            {kyc?.canDeclareUnregistered && (
+              <button
+                type="button"
+                onClick={handleNotRegistered}
+                disabled={cacLoading}
+                className="w-full text-sm font-medium text-(--text-secondary) hover:text-(--text-primary) underline underline-offset-2 cursor-pointer disabled:opacity-50"
+              >
+                My business is not CAC-registered
+              </button>
+            )}
           </div>
         </div>
       )}
 
-      {/* STEP 3 — BUSINESS CONFIRMATION */}
+      {/* STEP 3: BUSINESS CONFIRMATION */}
       {step === 3 && showBusinessConfirmation && (
         <div className="space-y-8">
           <div className="space-y-3 text-center">
@@ -780,11 +766,10 @@ const IdentityVerificationFlow = () => {
               Business verified
             </h1>
             <p className="text-lg text-(--text-secondary) max-w-xl mx-auto">
-              Here&apos;s the company name on record. This is how your business
-              name will appear across Zidwell.
+              Here&apos;s the company name on record. This is how your business name will appear across
+              Zidwell.
             </p>
           </div>
-
           <div className="squircle-lg bg-(--bg-primary) border-2 border-(--color-lemon-green)/40 p-6 sm:p-8 space-y-5">
             <div className="space-y-1">
               <p className="text-sm font-medium text-(--text-secondary)">Verified Company Name</p>
@@ -793,11 +778,7 @@ const IdentityVerificationFlow = () => {
               </p>
             </div>
           </div>
-
-          <Button
-            onClick={handleBusinessConfirmed}
-            className="w-full h-14 squircle-md text-base font-semibold bg-(--color-accent-yellow) text-(--color-ink) hover:opacity-90 cursor-pointer"
-          >
+          <Button onClick={handleBusinessConfirmed} className={primaryBtn}>
             Continue
           </Button>
         </div>
@@ -810,9 +791,7 @@ const IdentityVerificationFlow = () => {
             <Loader2 className="h-8 w-8 animate-spin text-(--color-accent-yellow)" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-2xl font-bold text-(--text-primary)">
-              Creating your account...
-            </h2>
+            <h2 className="text-2xl font-bold text-(--text-primary)">Creating your account...</h2>
             <p className="text-(--text-secondary)">
               This takes a few seconds. Don&apos;t close this page.
             </p>
@@ -826,7 +805,6 @@ const IdentityVerificationFlow = () => {
           <div className="mx-auto h-20 w-20 rounded-full bg-(--color-lemon-green)/20 flex items-center justify-center">
             <Check className="h-10 w-10 text-(--color-lemon-green)" strokeWidth={3} />
           </div>
-
           <div className="space-y-2">
             <h1 className="text-4xl font-bold text-(--text-primary)">You&apos;re verified!</h1>
             <p className="text-(--text-secondary)">Your Zidwell account is ready to use.</p>
@@ -853,7 +831,7 @@ const IdentityVerificationFlow = () => {
                     "h-10 px-4 squircle-md text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer",
                     copied
                       ? "bg-(--color-lemon-green) text-white"
-                      : "bg-(--bg-secondary) text-(--text-primary) border border-(--border-color)"
+                      : "bg-(--bg-secondary) text-(--text-primary) border border-(--border-color)",
                   )}
                 >
                   {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
@@ -862,12 +840,9 @@ const IdentityVerificationFlow = () => {
               </div>
             </div>
             <div className="text-xs text-(--text-secondary) pt-2 border-t border-(--border-color)">
-              Provider:{" "}
-              <span className="font-semibold uppercase">{account.provider}</span>
+              Provider: <span className="font-semibold uppercase">{account.provider}</span>
               {" · "}Type:{" "}
-              <span className="font-semibold capitalize">
-                {account.accountType.replace(/_/g, " ")}
-              </span>
+              <span className="font-semibold capitalize">{account.accountType.replace(/_/g, " ")}</span>
             </div>
           </div>
 

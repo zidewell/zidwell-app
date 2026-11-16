@@ -8,6 +8,12 @@ import {
 } from "@/lib/auth-check-api";
 import { transporter } from "@/lib/node-mailer";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import {
+  emailShell,
+  ui,
+  esc,
+} from "@/lib/email/ui";
+
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -230,30 +236,35 @@ export async function POST(req: NextRequest) {
         : "there";
 
     try {
-      await transporter.sendMail({
-        from: `Zidwell <${process.env.EMAIL_USER}>`,
-        to: userData.email,
-        subject: "Your Zidwell transaction PIN reset code",
-        html: `
-          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #E5B333;">Transaction PIN Reset</h2>
-            <p>Hi ${name},</p>
-            <p>You asked to reset the transaction PIN on your Zidwell account.</p>
-            <p>Your verification code is:</p>
-            <div style="background: #f8fafc; padding: 20px; border-radius: 8px; text-align: center; margin: 20px 0;">
-              <span style="font-size: 36px; font-weight: bold; letter-spacing: 8px; color: #101010; font-family: monospace;">
-                ${otp}
-              </span>
-            </div>
-            <p>This code expires in <strong>10 minutes</strong>.</p>
-            <p>If you did not request this code, ignore this email and consider changing your account password immediately.</p>
-            <p style="color: #999; font-size: 12px; margin-top: 30px;">
-              For your security, never share this code with anyone — including anyone claiming to be from Zidwell.
-            </p>
-          </div>
-        `,
-      });
-    } catch (emailErr) {
+         await transporter.sendMail({
+           from: `Zidwell <${process.env.EMAIL_USER}>`,
+           to: userData.email,
+           subject: "Your Zidwell transaction PIN reset code",
+           html: emailShell({
+             title: "Transaction PIN reset code",
+             preheader: "Use this code to reset your Zidwell transaction PIN.",
+             content: `
+               ${ui.h1("🔐 Reset your transaction PIN")}
+               ${ui.p(`Hi ${esc(name)},`)}
+               ${ui.p(
+                 "You asked to reset the transaction PIN on your Zidwell account. Enter this code to continue:"
+               )}
+               ${ui.codeBlock(otp, {
+                 label: "Verification code",
+                 expiry: "Expires in 10 minutes",
+               })}
+               ${ui.alert(
+                 "Never share this code with anyone — including anyone claiming to be from Zidwell.",
+                 "warning"
+               )}
+               ${ui.muted(
+                 "If you didn't request this code, ignore this email and consider changing your password."
+               )}
+               ${ui.signature("Zidwell Security")}
+             `,
+           }),
+         });
+       }  catch (emailErr) {
       console.error("[request-pin-reset-otp] email send failed:", emailErr);
       await supabase
         .from("users")

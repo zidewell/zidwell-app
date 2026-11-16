@@ -3,6 +3,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { transporter } from "@/lib/node-mailer";
 import { createClient } from "@supabase/supabase-js";
+import {
+  emailShell,
+  ui,
+  esc,
+  niceDate,
+  EMAIL_BRAND,
+} from "@/lib/email/ui";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -44,15 +51,6 @@ const VALID_CATEGORIES = [
 /* ---------------------------------------------------------------- */
 /*  Helpers                                                          */
 /* ---------------------------------------------------------------- */
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
@@ -156,33 +154,46 @@ export async function POST(req: NextRequest) {
     }
 
     /* --- Internal email to support --- */
-    const internalHtml = `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;padding:24px;background:#f9fafb;">
-        <div style="background:#fff;border-radius:12px;padding:28px;border:1px solid #e5e7eb;">
-          <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:#fef3c7;color:#92400e;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:16px;">
-            ${escapeHtml(category)} — new message
-          </div>
-
-          <h1 style="margin:0 0 4px;font-size:20px;color:#111;font-weight:700;">
-            ${escapeHtml(subject)}
-          </h1>
-          <p style="margin:0 0 24px;color:#6b7280;font-size:13px;">
-            From <strong>${escapeHtml(name)}</strong> &lt;${escapeHtml(email)}&gt;
-          </p>
-
-          <div style="background:#f9fafb;border-radius:8px;padding:16px;border-left:3px solid #f5b800;">
-            <p style="margin:0;color:#111;font-size:14px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(message)}</p>
-          </div>
-
-          <div style="margin-top:24px;padding-top:20px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;line-height:1.6;">
-            <p style="margin:0 0 4px;"><strong>Reply-to:</strong> ${escapeHtml(email)}</p>
-            <p style="margin:0 0 4px;"><strong>Submitted:</strong> ${new Date().toLocaleString("en-NG", { timeZone: "Africa/Lagos" })} (WAT)</p>
-            ${ip ? `<p style="margin:0 0 4px;"><strong>IP:</strong> ${escapeHtml(ip)}</p>` : ""}
-            ${savedRow?.id ? `<p style="margin:0;"><strong>Message ID:</strong> ${savedRow.id}</p>` : ""}
-          </div>
+    const internalHtml = emailShell({
+      title: `New ${category} message — ${subject}`,
+      preheader: `${name} sent a ${category} message via the Zidwell contact form.`,
+      footerNote: savedRow?.id
+        ? `Message ID: ${esc(savedRow.id)} · ${esc(niceDate(new Date()))}`
+        : esc(niceDate(new Date())),
+      content: `
+        <div style="display:inline-block; padding:4px 10px; border-radius:6px;
+          background:#FEF3C7; color:#7C5E00; font-family:${"Arial, Helvetica, sans-serif"};
+          font-size:11px; font-weight:700; text-transform:uppercase;
+          letter-spacing:0.6px; margin-bottom:14px;">
+          ${esc(category)} — new message
         </div>
-      </div>
-    `;
+        ${ui.h1(esc(subject))}
+        ${ui.muted(
+          `From <strong style="color:${EMAIL_BRAND.ink};">${esc(name)}</strong>
+            &lt;<a href="mailto:${esc(email)}" style="color:${EMAIL_BRAND.gold}; text-decoration:none;">${esc(email)}</a>&gt;`
+        )}
+        ${ui.divider()}
+        ${ui.h3("Message")}
+        <div style="background:${EMAIL_BRAND.surface}; border-left:3px solid ${EMAIL_BRAND.gold};
+          border-radius:6px; padding:16px 18px; margin:0 0 16px;">
+          <p style="margin:0; font-family:Arial, Helvetica, sans-serif;
+            font-size:14px; line-height:1.7; color:${EMAIL_BRAND.ink};
+            white-space:pre-wrap;">${esc(message)}</p>
+        </div>
+        ${ui.kvCard([
+          { label: "Reply-to", value: esc(email) },
+          {
+            label: "Submitted",
+            value: esc(niceDate(new Date())) + " (WAT)",
+          },
+          ...(ip ? [{ label: "IP address", value: esc(ip) }] : []),
+          ...(savedRow?.id
+            ? [{ label: "Message ID", value: esc(savedRow.id) }]
+            : []),
+        ])}
+        ${ui.ctaSecondary("Reply now", `mailto:${esc(email)}?subject=Re:%20${encodeURIComponent(subject)}`)}
+      `,
+    });
 
     const internalText = [
       `Category: ${category}`,
@@ -212,44 +223,45 @@ export async function POST(req: NextRequest) {
     }
 
     /* --- Auto-acknowledgement to sender --- */
-    const ackHtml = `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;padding:24px;background:#f9fafb;">
-        <div style="background:#fff;border-radius:12px;padding:32px;border:1px solid #e5e7eb;">
-          <h1 style="margin:0 0 8px;font-size:20px;color:#111;font-weight:700;">Thanks, ${escapeHtml(name.split(" ")[0] || name)} — we got your message.</h1>
-          <p style="margin:0 0 20px;color:#4b5563;font-size:15px;line-height:1.6;">
-            A member of our team will reply within 1 business day. Your reference number is below.
-          </p>
+    const firstName = name.split(" ")[0] || name;
 
-          <div style="background:#f9fafb;border-radius:8px;padding:16px;margin:20px 0;">
-            <table style="width:100%;font-size:13px;color:#374151;border-collapse:collapse;">
-              <tr>
-                <td style="padding:4px 0;color:#6b7280;">Subject</td>
-                <td style="padding:4px 0;text-align:right;font-weight:600;">${escapeHtml(subject)}</td>
-              </tr>
-              <tr>
-                <td style="padding:4px 0;color:#6b7280;">Category</td>
-                <td style="padding:4px 0;text-align:right;font-weight:600;text-transform:capitalize;">${escapeHtml(category)}</td>
-              </tr>
-              ${savedRow?.id ? `<tr><td style="padding:4px 0;color:#6b7280;">Reference</td><td style="padding:4px 0;text-align:right;font-family:monospace;font-size:11px;">${savedRow.id.slice(0, 8).toUpperCase()}</td></tr>` : ""}
-            </table>
-          </div>
-
-          <p style="margin:20px 0 0;color:#4b5563;font-size:14px;line-height:1.6;">
-            You can reply directly to this email if you need to add anything — it reaches the same inbox.
-          </p>
-
-          <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;" />
-
-          <p style="margin:0;color:#9ca3af;font-size:12px;line-height:1.5;">
-            Zidwell Ltd · Lagos, Nigeria<br />
-            <a href="${BASE_URL}" style="color:#6b7280;text-decoration:none;">zidwell.com</a>
-          </p>
-        </div>
-      </div>
-    `;
+    const ackHtml = emailShell({
+      title: "We received your message",
+      preheader: `Thanks ${firstName} — we'll reply within 1 business day.`,
+      content: `
+        ${ui.h1(`Thanks, ${esc(firstName)}`)}
+        ${ui.p(
+          "We received your message and a member of our team will reply within <strong>1 business day</strong>."
+        )}
+        ${ui.kvCard([
+          { label: "Subject", value: esc(subject) },
+          {
+            label: "Category",
+            value: esc(category.charAt(0).toUpperCase() + category.slice(1)),
+          },
+          ...(savedRow?.id
+            ? [
+                {
+                  label: "Reference",
+                  value: `<span style="font-family:'Courier New',monospace; font-size:12px;">${esc(
+                    savedRow.id.slice(0, 8).toUpperCase()
+                  )}</span>`,
+                },
+              ]
+            : []),
+        ])}
+        ${ui.alert(
+          "You can reply directly to this email if you need to add anything — it reaches the same inbox.",
+          "info"
+        )}
+        ${ui.signature("Zidwell Support")}
+      `,
+      footerNote: `Zidwell Ltd · Lagos, Nigeria ·
+        <a href="${BASE_URL}" style="color:${EMAIL_BRAND.muted}; text-decoration:underline;">zidwell.com</a>`,
+    });
 
     const ackText = [
-      `Thanks, ${name.split(" ")[0] || name} — we got your message.`,
+      `Thanks, ${firstName} — we got your message.`,
       "",
       `Subject: ${subject}`,
       `Category: ${category}`,
@@ -285,7 +297,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: "Something went wrong on our end. Please try again in a moment.",
+        error:
+          "Something went wrong on our end. Please try again in a moment.",
       },
       { status: 500 },
     );

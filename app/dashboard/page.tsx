@@ -146,15 +146,6 @@ function DashboardPage() {
     return planMap[plan] || plan.charAt(0).toUpperCase() + plan.slice(1);
   };
 
-  // Get free tier limits
-  const getFreeTierLimits = () => {
-    return {
-      invoices: 5,
-      receipts: 5,
-      contracts: 1,
-    };
-    return planMap[plan] || plan.charAt(0).toUpperCase() + plan.slice(1);
-  };
 
   const handleCheckActivation = async () => {
     if (activationChecking) return;

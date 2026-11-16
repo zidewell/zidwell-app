@@ -552,8 +552,6 @@ const LoginForm = () => {
         }
       })();
 
-<<<<<<< HEAD
-=======
       // ─────────────────────────────────────────────────────────────────
       // ✅ FIX #2: Build the final URL correctly.
       //
@@ -567,7 +565,6 @@ const LoginForm = () => {
       //    Solution: split off the hash, append query params to the
       //    path portion, then re-attach the hash at the very end.
       // ─────────────────────────────────────────────────────────────────
->>>>>>> 99ce893ff767696abfe1d4ced95064a061765be2
       let targetUrl = callbackUrl;
 
       if (fromLogin === "true" && scrollToPricing === "true") {

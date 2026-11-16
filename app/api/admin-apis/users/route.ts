@@ -2,13 +2,74 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { createAuditLog, getClientInfo } from "@/lib/audit-log";
-import { clearAdminUsersCache, getCachedAdminUsers, setCachedAdminUsers, AdminUsersQuery } from "./cache";
+import {
+  clearAdminUsersCache,
+  getCachedAdminUsers,
+  setCachedAdminUsers,
+  AdminUsersQuery,
+} from "./cache";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
+
+type Category = "all" | "verified" | "unverified" | "pending_kyc";
+
+// ═════════════════════════════════════════════════════════════
+// SELF-HEAL: reconcile public.users.email_verified against
+// auth.users.email_confirmed_at for a set of user IDs.
+//
+// This fixes the bug where a user confirmed their email via a
+// Supabase magic link → auth.users.email_confirmed_at is set,
+// but public.users.email_verified stayed false → admin UI shows
+// them as "unverified" while login works fine.
+//
+// Best-effort: never throws, never blocks the list response.
+// ═════════════════════════════════════════════════════════════
+async function reconcileEmailVerified(userIds: string[]) {
+  if (!userIds.length) return;
+  // Cap to keep the list endpoint snappy (drop the rest to next visit)
+  const ids = userIds.slice(0, 100);
+
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const { data: authUser } =
+          await supabaseAdmin.auth.admin.getUserById(id);
+
+        const confirmed = !!authUser?.user?.email_confirmed_at;
+
+        const { data: dbUser } = await supabaseAdmin
+          .from("users")
+          .select("email_verified")
+          .eq("id", id)
+          .maybeSingle();
+
+        if (!dbUser) return;
+        if (dbUser.email_verified === confirmed) return; // no drift
+
+        await supabaseAdmin
+          .from("users")
+          .update({
+            email_verified: confirmed,
+            ...(confirmed
+              ? {
+                  email_verification_token: null,
+                  email_verification_token_expires: null,
+                }
+              : {}),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", id);
+
+        console.log(`🩹 Reconciled email_verified=${confirmed} for ${id}`);
+      } catch (e: any) {
+        console.warn(`[reconcile] skipped ${id}:`, e?.message);
+      }
+    }),
+  );
+}
 
 async function fetchAdminUsers(query: AdminUsersQuery) {
   const {
@@ -17,86 +78,143 @@ async function fetchAdminUsers(query: AdminUsersQuery) {
     limit = 20,
     sortBy = "created_at",
     sortOrder = "desc",
-    status = "all",
-    filter_status = "all",
+    category = "all",
     role = "all",
-    activity = "all",
-    balance = "all",
-    low_threshold = 1000,
-    high_threshold = 100000,
-  } = query;
+  } = query as AdminUsersQuery & { category?: Category };
 
   const from = (page - 1) * limit;
   const to = from + limit - 1;
 
-  // ✅ Build base query
-  let baseQuery = supabaseAdmin
-    .from("users")
-    .select("*", { count: "exact" });
+  console.log("━━━━━ [USERS GET] ━━━━━");
+  console.log("📥 search (q):", JSON.stringify(q));
+  console.log("📥 category:", category, "| role:", role);
 
-  // ✅ Apply KYC status filter
-  if (status === "verified") {
-    baseQuery = baseQuery.in("bvn_verification", ["verified", "approved"]);
-  } else if (status === "pending") {
-    baseQuery = baseQuery.in("bvn_verification", ["not_submitted", "pending", null]);
+  // ═════════════════════════════════════════════════════════════
+  // SEARCH STRATEGY — BULLETPROOF
+  // 1. If search present, get matching user IDs via simple queries
+  // 2. Apply .in("id", [...]) to the main query
+  // This avoids .or() with null columns entirely.
+  // ═════════════════════════════════════════════════════════════
+  let matchedUserIds: string[] | null = null;
+
+  if (q && q.trim().length > 0) {
+    const searchTerm = q.trim();
+    const cleaned = searchTerm.replace(/[%_,]/g, "");
+
+    if (cleaned.length > 0) {
+      console.log("🔍 Search cleaned:", JSON.stringify(cleaned));
+
+      const { data: matches, error: matchError } = await supabaseAdmin
+        .from("users")
+        .select("id")
+        .or(
+          [
+            `email.ilike.%${cleaned}%`,
+            `full_name.ilike.%${cleaned}%`,
+            `first_name.ilike.%${cleaned}%`,
+            `last_name.ilike.%${cleaned}%`,
+            `phone.ilike.%${cleaned}%`,
+          ].join(","),
+        )
+        .limit(5000);
+
+      if (matchError) {
+        console.error("❌ Match query failed:", matchError.message);
+        matchedUserIds = [];
+      } else {
+        matchedUserIds = (matches ?? []).map((u: any) => u.id);
+        console.log(
+          "🔍 Matched",
+          matchedUserIds.length,
+          "user IDs via .or()",
+        );
+      }
+
+      if (matchedUserIds.length === 0) {
+        console.log("❌ Search matched 0 users — returning empty");
+
+        const [
+          { count: totalCount },
+          { count: verifiedCount },
+          { count: unverifiedCount },
+          { count: pendingKycCount },
+        ] = await Promise.all([
+          supabaseAdmin
+            .from("users")
+            .select("*", { count: "exact", head: true }),
+          supabaseAdmin
+            .from("users")
+            .select("*", { count: "exact", head: true })
+            .eq("email_verified", true)
+            .in("bvn_verification", ["verified", "approved"]),
+          supabaseAdmin
+            .from("users")
+            .select("*", { count: "exact", head: true })
+            .eq("email_verified", false),
+          supabaseAdmin
+            .from("users")
+            .select("*", { count: "exact", head: true })
+            .is("bank_account_number", null),
+        ]);
+
+        return {
+          users: [],
+          total: 0,
+          page,
+          perPage: limit,
+          stats: {
+            total: totalCount ?? 0,
+            verified: verifiedCount ?? 0,
+            unverified: unverifiedCount ?? 0,
+            pendingKyc: pendingKycCount ?? 0,
+          },
+          search: q,
+          sort: { by: sortBy, order: sortOrder },
+          filters: { category, role },
+        };
+      }
+    } else {
+      matchedUserIds = [];
+    }
+  } else {
+    console.log("ℹ️ No search term — fetching all users");
   }
 
-  // ✅ Apply search filter
-  if (q) {
-    baseQuery = baseQuery.or(
-      `full_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
-    );
+  // ═════════════════════════════════════════════════════════════
+  // MAIN QUERY
+  // ═════════════════════════════════════════════════════════════
+  let baseQuery = supabaseAdmin.from("users").select(
+    "id, email, first_name, last_name, full_name, phone, wallet_balance, zidcoin_balance, admin_role, bvn_verification, nin_verification, is_blocked, bank_account_name, bank_account_number, email_verified, created_at, last_login",
+    { count: "exact" },
+  );
+
+  if (matchedUserIds !== null) {
+    baseQuery = baseQuery.in("id", matchedUserIds);
   }
 
-  // ✅ Apply filter_status (blocked/active)
-  if (filter_status === "active") {
-    baseQuery = baseQuery.eq("is_blocked", false);
-  } else if (filter_status === "blocked") {
-    baseQuery = baseQuery.eq("is_blocked", true);
+  if (category === "verified") {
+    baseQuery = baseQuery
+      .eq("email_verified", true)
+      .in("bvn_verification", ["verified", "approved"]);
+  } else if (category === "unverified") {
+    baseQuery = baseQuery.eq("email_verified", false);
+  } else if (category === "pending_kyc") {
+    baseQuery = baseQuery.is("bank_account_number", null);
   }
 
-  // ✅ Apply role filter
-  if (role !== "all") {
+  if (role && role !== "all") {
     if (role === "user") {
-      baseQuery = baseQuery.is("admin_role", null).or('admin_role.eq."user"');
+      baseQuery = baseQuery.is("admin_role", null);
     } else {
       baseQuery = baseQuery.eq("admin_role", role);
     }
   }
 
-  // ✅ Apply activity filter (based on last_login)
-  if (activity !== "all") {
-    const now = new Date();
-    if (activity === "active") {
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      baseQuery = baseQuery.gte("last_login", thirtyDaysAgo.toISOString());
-    } else if (activity === "today") {
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      baseQuery = baseQuery.gte("last_login", today.toISOString());
-    } else if (activity === "week") {
-      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      baseQuery = baseQuery.gte("last_login", weekAgo.toISOString());
-    } else if (activity === "inactive") {
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      baseQuery = baseQuery.lt("last_login", thirtyDaysAgo.toISOString()).or(`last_login.is.null`);
-    }
-  }
-
-  // ✅ Apply balance filter
-  if (balance !== "all") {
-    if (balance === "high") {
-      baseQuery = baseQuery.gte("wallet_balance", high_threshold);
-    } else if (balance === "low") {
-      baseQuery = baseQuery.lte("wallet_balance", low_threshold).gte("wallet_balance", 0);
-    } else if (balance === "negative") {
-      baseQuery = baseQuery.lt("wallet_balance", 0);
-    } else if (balance === "zero") {
-      baseQuery = baseQuery.eq("wallet_balance", 0);
-    }
-  }
-
-  // ✅ Apply sorting and pagination
-  const { data: usersData, error: usersError, count: usersCount } = await baseQuery
+  const {
+    data: usersData,
+    error: usersError,
+    count: usersCount,
+  } = await baseQuery
     .order(sortBy, { ascending: sortOrder === "asc" })
     .range(from, to);
 
@@ -104,108 +222,94 @@ async function fetchAdminUsers(query: AdminUsersQuery) {
     throw new Error(`Users fetch error: ${usersError.message}`);
   }
 
-  // ✅ Get counts for stats - BOTH verified and pending with filters applied
-  let verifiedQuery = supabaseAdmin
-    .from("users")
-    .select("*", { count: "exact", head: true })
-    .in("bvn_verification", ["verified", "approved"]);
+  // ✅ NEW: self-heal email_verified against Supabase Auth
+  // Runs only for the page of users being returned — cheap.
+  await reconcileEmailVerified((usersData || []).map((u: any) => u.id));
 
-  let pendingQuery = supabaseAdmin
-    .from("users")
-    .select("*", { count: "exact", head: true })
-    .in("bvn_verification", ["not_submitted", "pending", null]);
+  // Re-fetch those same IDs so the response reflects the corrected flags
+  let finalUsers = usersData || [];
+  if (finalUsers.length > 0) {
+    const ids = finalUsers.map((u: any) => u.id);
+    const { data: refreshed } = await supabaseAdmin
+      .from("users")
+      .select(
+        "id, email, first_name, last_name, full_name, phone, wallet_balance, zidcoin_balance, admin_role, bvn_verification, nin_verification, is_blocked, bank_account_name, bank_account_number, email_verified, created_at, last_login",
+      )
+      .in("id", ids);
 
-  // Apply search and other filters to stats
-  if (q) {
-    verifiedQuery = verifiedQuery.or(
-      `full_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
-    );
-    pendingQuery = pendingQuery.or(
-      `full_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
-    );
-  }
-
-  if (filter_status === "active") {
-    verifiedQuery = verifiedQuery.eq("is_blocked", false);
-    pendingQuery = pendingQuery.eq("is_blocked", false);
-  } else if (filter_status === "blocked") {
-    verifiedQuery = verifiedQuery.eq("is_blocked", true);
-    pendingQuery = pendingQuery.eq("is_blocked", true);
-  }
-
-  if (role !== "all") {
-    if (role === "user") {
-      verifiedQuery = verifiedQuery.is("admin_role", null).or('admin_role.eq."user"');
-      pendingQuery = pendingQuery.is("admin_role", null).or('admin_role.eq."user"');
-    } else {
-      verifiedQuery = verifiedQuery.eq("admin_role", role);
-      pendingQuery = pendingQuery.eq("admin_role", role);
+    if (refreshed && refreshed.length > 0) {
+      const map = new Map(refreshed.map((u: any) => [u.id, u]));
+      finalUsers = finalUsers.map(
+        (u: any) => map.get(u.id) ?? u,
+      );
     }
   }
 
-  if (activity !== "all") {
-    const now = new Date();
-    if (activity === "active") {
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      verifiedQuery = verifiedQuery.gte("last_login", thirtyDaysAgo.toISOString());
-      pendingQuery = pendingQuery.gte("last_login", thirtyDaysAgo.toISOString());
-    } else if (activity === "today") {
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      verifiedQuery = verifiedQuery.gte("last_login", today.toISOString());
-      pendingQuery = pendingQuery.gte("last_login", today.toISOString());
-    } else if (activity === "week") {
-      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      verifiedQuery = verifiedQuery.gte("last_login", weekAgo.toISOString());
-      pendingQuery = pendingQuery.gte("last_login", weekAgo.toISOString());
-    } else if (activity === "inactive") {
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      verifiedQuery = verifiedQuery.lt("last_login", thirtyDaysAgo.toISOString()).or(`last_login.is.null`);
-      pendingQuery = pendingQuery.lt("last_login", thirtyDaysAgo.toISOString()).or(`last_login.is.null`);
-    }
-  }
+  // Normalize
+  const normalizedUsers = finalUsers.map((u: any) => {
+    const kycStatus =
+      u.bvn_verification === "verified" || u.bvn_verification === "approved"
+        ? "verified"
+        : u.bvn_verification === "pending"
+          ? "pending"
+          : "not_submitted";
 
-  if (balance !== "all") {
-    if (balance === "high") {
-      verifiedQuery = verifiedQuery.gte("wallet_balance", high_threshold);
-      pendingQuery = pendingQuery.gte("wallet_balance", high_threshold);
-    } else if (balance === "low") {
-      verifiedQuery = verifiedQuery.lte("wallet_balance", low_threshold).gte("wallet_balance", 0);
-      pendingQuery = pendingQuery.lte("wallet_balance", low_threshold).gte("wallet_balance", 0);
-    } else if (balance === "negative") {
-      verifiedQuery = verifiedQuery.lt("wallet_balance", 0);
-      pendingQuery = pendingQuery.lt("wallet_balance", 0);
-    } else if (balance === "zero") {
-      verifiedQuery = verifiedQuery.eq("wallet_balance", 0);
-      pendingQuery = pendingQuery.eq("wallet_balance", 0);
-    }
-  }
+    return {
+      ...u,
+      email_verified: u.email_verified === true,
+      kyc_status: kycStatus,
+      full_name:
+        u.full_name ||
+        [u.first_name, u.last_name].filter(Boolean).join(" ") ||
+        null,
+    };
+  });
 
-  const [verifiedResult, pendingResult] = await Promise.all([
-    verifiedQuery,
-    pendingQuery
+  // Stats
+  const [
+    { count: totalCount },
+    { count: verifiedCount },
+    { count: unverifiedCount },
+    { count: pendingKycCount },
+  ] = await Promise.all([
+    supabaseAdmin.from("users").select("*", { count: "exact", head: true }),
+    supabaseAdmin
+      .from("users")
+      .select("*", { count: "exact", head: true })
+      .eq("email_verified", true)
+      .in("bvn_verification", ["verified", "approved"]),
+    supabaseAdmin
+      .from("users")
+      .select("*", { count: "exact", head: true })
+      .eq("email_verified", false),
+    supabaseAdmin
+      .from("users")
+      .select("*", { count: "exact", head: true })
+      .is("bank_account_number", null),
   ]);
 
+  console.log(
+    "✅ Returning",
+    normalizedUsers.length,
+    "users, total:",
+    usersCount,
+  );
+  console.log("━━━━━━━━━━━━━━━━━━━━━━━");
+
   return {
-    users: usersData || [],
+    users: normalizedUsers,
     total: usersCount || 0,
     page,
     perPage: limit,
     stats: {
-      verified: verifiedResult.count || 0,
-      pending_kyc: pendingResult.count || 0,
-      total: (verifiedResult.count || 0) + (pendingResult.count || 0),
+      total: totalCount ?? 0,
+      verified: verifiedCount ?? 0,
+      unverified: unverifiedCount ?? 0,
+      pendingKyc: pendingKycCount ?? 0,
     },
     search: q || null,
-    sort: {
-      by: sortBy,
-      order: sortOrder,
-    },
-    filters: {
-      status: filter_status,
-      role,
-      activity,
-      balance,
-    },
+    sort: { by: sortBy, order: sortOrder },
+    filters: { category, role },
   };
 }
 
@@ -216,46 +320,47 @@ export async function GET(req: NextRequest) {
 
     const allowedRoles = ["super_admin", "operations_admin", "support_admin"];
     if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Insufficient permissions" },
+        { status: 403 },
+      );
     }
 
     const url = new URL(req.url);
-    
-    // ✅ Get all filter parameters
-    const query: AdminUsersQuery = {
-      q: url.searchParams.get("q"),
+
+    const searchFromQuery =
+      url.searchParams.get("search") || url.searchParams.get("q") || null;
+
+    const query = {
+      q: searchFromQuery,
       page: Number(url.searchParams.get("page") ?? 1),
       limit: Number(url.searchParams.get("limit") ?? 20),
       sortBy: url.searchParams.get("sortBy") ?? "created_at",
       sortOrder: (url.searchParams.get("sortOrder") as "asc" | "desc") ?? "desc",
-      status: url.searchParams.get("status") ?? "all",
-      filter_status: url.searchParams.get("filter_status") ?? "all",
+      category: (url.searchParams.get("category") as Category) ?? "all",
       role: url.searchParams.get("role") ?? "all",
-      activity: url.searchParams.get("activity") ?? "all",
-      balance: url.searchParams.get("balance") ?? "all",
-      low_threshold: Number(url.searchParams.get("low_threshold") ?? 1000),
-      high_threshold: Number(url.searchParams.get("high_threshold") ?? 100000),
-    };
+    } as AdminUsersQuery & { category?: Category };
 
-    const nocache = url.searchParams.get("nocache") === "true";
+    const shouldBypassCache = !!searchFromQuery;
 
-    console.log("🔍 API Request with filters:", query);
+    const nocache =
+      url.searchParams.get("nocache") === "true" || shouldBypassCache;
 
-    if (nocache) {
-      clearAdminUsersCache(query);
-      console.log(`🔄 Force refreshing admin users data`);
-    }
+    if (nocache) clearAdminUsersCache(query);
 
-    let result = await getCachedAdminUsers(query);
+    let result = shouldBypassCache ? null : await getCachedAdminUsers(query);
     let fromCache = true;
 
     if (!result) {
       result = await fetchAdminUsers(query);
       fromCache = false;
-      
-      // Generate cache key
-      const cacheKey = `admin_users_${query.q || "all"}_${query.page}_${query.limit}_${query.sortBy}_${query.sortOrder}_${query.status}_${query.filter_status}_${query.role}_${query.activity}_${query.balance}`;
-      setCachedAdminUsers(cacheKey, result);
+
+      if (!shouldBypassCache) {
+        const cacheKey = `admin_users_${query.q || "all"}_${query.page}_${
+          query.limit
+        }_${query.sortBy}_${query.sortOrder}_${query.category}_${query.role}`;
+        setCachedAdminUsers(cacheKey, result);
+      }
     }
 
     return NextResponse.json({
@@ -268,227 +373,9 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     console.error("❌ GET /api/admin-apis/users error:", err.message);
-    return NextResponse.json({ error: "Failed to fetch users" }, { status: 500 });
-  }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    const adminUser = await requireAdmin(req);
-    if (adminUser instanceof NextResponse) return adminUser;
-
-    const allowedRoles = ["super_admin", "operations_admin"];
-    if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
-    }
-    const clientInfo = getClientInfo(req.headers);
-
-    const userData = await req.json();
-
-    if (!userData.email || !userData.full_name) {
-      return NextResponse.json(
-        { error: "Email and full name are required" },
-        { status: 400 }
-      );
-    }
-
-    // Check for existing user
-    const { data: existingUser } = await supabaseAdmin
-      .from("users")
-      .select("id, email")
-      .eq("email", userData.email)
-      .single();
-
-    if (existingUser) {
-      return NextResponse.json(
-        { error: "User with this email already exists", existingUser: true },
-        { status: 409 }
-      );
-    }
-
-    const { data, error } = await supabaseAdmin
-      .from("users")
-      .insert({
-        ...userData,
-        created_by: adminUser?.id,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        bvn_verification: userData.bvn_verification || "pending",
-      })
-      .select()
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    await createAuditLog({
-      userId: adminUser?.id,
-      userEmail: adminUser?.email,
-      action: "create_user",
-      resourceType: "User",
-      resourceId: data.id,
-      description: `Created user: ${data.email}`,
-      ipAddress: clientInfo.ipAddress,
-      userAgent: clientInfo.userAgent,
-    });
-
-    clearAdminUsersCache();
-
-    return NextResponse.json({
-      user: data,
-      message: "User created successfully",
-    });
-  } catch (err: any) {
-    console.error("❌ POST /api/admin-apis/users error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
-  }
-}
-
-export async function PATCH(req: NextRequest) {
-  try {
-    const adminUser = await requireAdmin(req);
-    if (adminUser instanceof NextResponse) return adminUser;
-
-    const allowedRoles = ["super_admin", "operations_admin"];
-    if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
-    }
-    const clientInfo = getClientInfo(req.headers);
-
-    const url = new URL(req.url);
-    const userId = url.searchParams.get("id");
-    const updates = await req.json();
-
-    if (!userId) {
-      return NextResponse.json({ error: "User ID is required" }, { status: 400 });
-    }
-
-    if (!updates || Object.keys(updates).length === 0) {
-      return NextResponse.json({ error: "Update data is required" }, { status: 400 });
-    }
-
-    // If updating email, check for duplicates
-    if (updates.email) {
-      const { data: existingUser } = await supabaseAdmin
-        .from("users")
-        .select("id, email")
-        .eq("email", updates.email)
-        .neq("id", userId)
-        .single();
-
-      if (existingUser) {
-        return NextResponse.json(
-          { error: "User with this email already exists" },
-          { status: 409 }
-        );
-      }
-    }
-
-    const { data: user, error: fetchError } = await supabaseAdmin
-      .from("users")
-      .select("email")
-      .eq("id", userId)
-      .single();
-
-    if (fetchError) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    const { data, error } = await supabaseAdmin
-      .from("users")
-      .update({
-        ...updates,
-        updated_at: new Date().toISOString(),
-        updated_by: adminUser?.id,
-      })
-      .eq("id", userId)
-      .select()
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    await createAuditLog({
-      userId: adminUser?.id,
-      userEmail: adminUser?.email,
-      action: "update_user",
-      resourceType: "User",
-      resourceId: userId,
-      description: `Updated user: ${user?.email}`,
-      metadata: { updatedFields: Object.keys(updates) },
-      ipAddress: clientInfo.ipAddress,
-      userAgent: clientInfo.userAgent,
-    });
-
-    clearAdminUsersCache();
-
-    return NextResponse.json({
-      user: data,
-      message: "User updated successfully",
-    });
-  } catch (err: any) {
-    console.error("❌ PATCH /api/admin-apis/users error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
-  }
-}
-
-export async function DELETE(req: NextRequest) {
-  try {
-    const adminUser = await requireAdmin(req);
-    if (adminUser instanceof NextResponse) return adminUser;
-
-    const allowedRoles = ["super_admin", "operations_admin"];
-    if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
-    }
-    const clientInfo = getClientInfo(req.headers);
-
-    const url = new URL(req.url);
-    const userId = url.searchParams.get("id");
-
-    if (!userId) {
-      return NextResponse.json({ error: "User ID is required" }, { status: 400 });
-    }
-
-    const { data: user, error: fetchError } = await supabaseAdmin
-      .from("users")
-      .select("email")
-      .eq("id", userId)
-      .single();
-
-    if (fetchError) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    const { error } = await supabaseAdmin
-      .from("users")
-      .delete()
-      .eq("id", userId);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    await createAuditLog({
-      userId: adminUser?.id,
-      userEmail: adminUser?.email,
-      action: "delete_user",
-      resourceType: "User",
-      resourceId: userId,
-      description: `Deleted user: ${user?.email}`,
-      ipAddress: clientInfo.ipAddress,
-      userAgent: clientInfo.userAgent,
-    });
-
-    clearAdminUsersCache();
-
-    return NextResponse.json({
-      message: "User deleted successfully",
-    });
-  } catch (err: any) {
-    console.error("❌ DELETE /api/admin-apis/users error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to fetch users" },
+      { status: 500 },
+    );
   }
 }
