@@ -3,13 +3,14 @@
 // Computed from the database every time. The client never decides the next step.
 //
 // Two paths, one machine:
-//   NEW user        identity -> PIN -> (CAC if registered business) -> account is created
-//   EXISTING user   identity -> (CAC if business account)           -> done. NO account creation.
+//   NEW user        profile -> identity -> PIN -> (CAC if registered business) -> account is created
+//   EXISTING user   profile -> identity -> (CAC if business account)           -> done. NO account creation.
 //   ("existing" = users.kyc_cohort = 'existing', set once by the migration)
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { kycMode } from "@/lib/kyc/mode";
 
-export type StepKey = "identity" | "pin" | "business" | "account";
+// FIXED: one union, "profile" included.
+export type StepKey = "profile" | "identity" | "pin" | "business" | "account";
 export type StepState = "done" | "todo" | "locked" | "skipped" | "review";
 
 export async function getKycStatus(userId: string) {
@@ -35,13 +36,13 @@ export async function getKycStatus(userId: string) {
   const declaredUnregistered = biz?.verification_status === "unregistered";
   const cacDone = !!biz?.cac_verified;
 
-  // Who must verify a CAC number?
-  //  - existing business accounts: always (unless they declared they are not CAC-registered)
-  //  - new users: only if they said at signup that the business is CAC-registered
   const needsCac =
     isBusinessAccount &&
     !declaredUnregistered &&
     (existing || (u?.purpose === "business" && u?.is_business_registered === true));
+
+  // profile is done once users.purpose has been set.
+  const profileDone = !!u?.purpose;
 
   const identityDone = !!u?.identity_verified;
   const pinDone = !!u?.pin_set;
@@ -49,6 +50,8 @@ export async function getKycStatus(userId: string) {
   const accountDone = !!u?.bank_account_number;
 
   const steps: Record<StepKey, StepState> = {
+    // FIXED: profile now exists in the record.
+    profile: profileDone ? "done" : "todo",
     identity: identityDone
       ? "done"
       : u?.verification_status === "needs_review"
@@ -72,7 +75,8 @@ export async function getKycStatus(userId: string) {
   // BVN works for Nigerians only
   const blocked: "region" | null = u?.region === "outside" ? "region" : null;
 
-  const order: StepKey[] = ["identity", "pin", "business", "account"];
+  // FIXED: profile comes first so API routes can gate on it.
+  const order: StepKey[] = ["profile", "identity", "pin", "business", "account"];
   const next: StepKey | null = blocked
     ? null
     : (order.find((k) => steps[k] === "todo") ?? null);
@@ -85,7 +89,7 @@ export async function getKycStatus(userId: string) {
     blocked,
     complete,
     mode: kycMode(),
-    legacy: existing, // existing customer: verify only, never create an account
+    legacy: existing,
     canDeclareUnregistered: existing && isBusinessAccount && !declaredUnregistered && !cacDone,
   };
 }

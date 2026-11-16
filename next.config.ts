@@ -11,8 +11,14 @@ const nextConfig = {
   poweredByHeader: false,
   compress: true,
 
-  // 👇 ADD THIS — silences the Turbopack-vs-webpack warning
   turbopack: {},
+
+
+  // Keeps console.error/warn so real errors still surface in prod logs.
+  compiler:
+    process.env.NODE_ENV === "production"
+      ? { removeConsole: { exclude: ["error", "warn"] } }
+      : undefined,
 
   webpack: (config) => {
     if (!config.ignoreWarnings) {
