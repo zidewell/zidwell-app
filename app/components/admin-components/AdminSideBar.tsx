@@ -25,6 +25,7 @@ import {
   Bell,            // for future Notifications
   RefreshCw,       // for future Reconciliation
   type LucideIcon,
+  Landmark,
 } from "lucide-react";
 
 interface NavItem {
@@ -40,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/subscribers",         label: "Subscribers",        icon: UserCheck },
   { href: "/admin/wallets",             label: "Wallets",            icon: Wallet },
   { href: "/admin/transactions",        label: "Transactions",       icon: ArrowLeftRight },
+  { href: "/admin/provider",               label: "Nomba Transactions", icon: Landmark },   // ← new
   { href: "/admin/contracts",           label: "Contracts",          icon: FileSignature },
   { href: "/admin/invoices",            label: "Invoices",           icon: FileText },
   { href: "/admin/receipts",            label: "Receipts",           icon: Receipt },
@@ -58,7 +60,6 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/audit-logs",          label: "Audit Logs",         icon: ClipboardList },
   { href: "/admin/admins",              label: "Admins",             icon: ShieldAlert },
 ];
-
 // Convert role to display label
 function formatRole(role: string | null | undefined): string {
   if (!role) return "Admin";

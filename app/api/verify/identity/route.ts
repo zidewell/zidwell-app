@@ -22,6 +22,18 @@ const FACE_MIN = Number(process.env.FACE_MIN_CONFIDENCE ?? 0);
 // Face + liveness already prove identity; only near-zero name overlap goes to manual review.
 const NAME_REVIEW_BELOW = 0.3;
 
+// The shape returned by verifyBVNWithFace when down === false and ok === true.
+// Declared locally so we can safely narrow to it after the `down` guard.
+type BVNVerified = {
+  ok: true;
+  down: false;
+  faceMatched: boolean;
+  faceConfidence: number;
+  verifiedName: string;
+  reference: string;
+  data: any;
+};
+
 export const POST = verifyRoute(async ({ user, req, respond }) => {
   const db = getSupabaseAdmin() as any;
   const body = await req.json().catch(() => ({}));
@@ -150,8 +162,12 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       400,
     );
   }
-  if (!r.faceMatched || (FACE_MIN > 0 && (r.faceConfidence ?? 0) < FACE_MIN)) {
-    await log("face_mismatch", { face_score: r.faceConfidence, provider_reference: r.reference });
+
+  // Narrow to the "verified" shape so the properties below are type-safe.
+  const v = r as unknown as BVNVerified;
+
+  if (!v.faceMatched || (FACE_MIN > 0 && (v.faceConfidence ?? 0) < FACE_MIN)) {
+    await log("face_mismatch", { face_score: v.faceConfidence, provider_reference: v.reference });
     return respond(
       {
         error: "Your selfie didn't match the photo on your BVN. Retake it in good lighting with your face clear.",
@@ -162,13 +178,13 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   }
 
   // ── C. Name check (soft) ──
-  const idName = r.verifiedName;
+  const idName = v.verifiedName;
   const nm = compareNames(me?.full_name || "", idName, { threshold: 0.6 });
   const needsReview = !idName || nm.score < NAME_REVIEW_BELOW;
   const now = new Date().toISOString();
 
   // never keep the plaintext BVN/NIN or any image in the JSON column
-  const { bvn: _b, nin: _n, ...safeData } = (r.data ?? {}) as any;
+  const { bvn: _b, nin: _n, ...safeData } = (v.data ?? {}) as any;
 
   const common = {
     bvn_hash: bvnHash,
@@ -176,8 +192,8 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     id_verified_name: idName || null,
     name_mismatch: !nm.matched,
     verification_provider: providerName(),
-    verification_reference: r.reference,
-    verification_id: r.reference,
+    verification_reference: v.reference,
+    verification_id: v.reference,
     bvn_data: safeData,
     updated_at: now,
   };
@@ -194,9 +210,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       );
     }
     await log("needs_review", {
-      face_score: r.faceConfidence,
+      face_score: v.faceConfidence,
       name_score: nm.score,
-      provider_reference: r.reference,
+      provider_reference: v.reference,
     });
     return respond(
       {
@@ -222,7 +238,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       ...(legacy ? { verification_completed: true, kyc_completed_at: now } : { full_name: idName }),
       face_match_verified: true,
       face_comparison_verified: true,
-      face_comparison_score: r.faceConfidence,
+      face_comparison_score: v.faceConfidence,
       face_liveness_verified: true,
       face_liveness_score: live.percent,
     })
@@ -230,7 +246,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     .or("identity_verified.is.null,identity_verified.eq.false");
 
   if (upErr) {
-    await log(`db_failed:${upErr.code ?? ""}`, { provider_reference: r.reference });
+    await log(`db_failed:${upErr.code ?? ""}`, { provider_reference: v.reference });
     if (upErr.code === "23505") {
       return respond(
         { error: "This BVN is already linked to another Zidwell account.", code: "BVN_ALREADY_USED" },
@@ -244,9 +260,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   }
 
   await log("verified", {
-    face_score: r.faceConfidence,
+    face_score: v.faceConfidence,
     name_score: nm.score,
-    provider_reference: r.reference,
+    provider_reference: v.reference,
   });
 
   return respond({
