@@ -15,12 +15,16 @@ import {
 } from "@/lib/kyc/rate-limit-verify";
 
 export const maxDuration = 60; // two provider calls, up to 25s each
+export const dynamic = "force-dynamic"; // ensure this handler runs per-request, not at build time
 
 const LIVENESS_MIN = Number(process.env.LIVENESS_MIN_PERCENT ?? 85);
 // 0 = trust Prembly's own face-match flag. Set only after you've seen real scores in kyc_attempts.
 const FACE_MIN = Number(process.env.FACE_MIN_CONFIDENCE ?? 0);
 // Face + liveness already prove identity; only near-zero name overlap goes to manual review.
 const NAME_REVIEW_BELOW = 0.3;
+
+const TAG = "[verify/identity]";
+const short = (id: string) => id?.slice(0, 8);
 
 // The shape returned by verifyBVNWithFace when down === false and ok === true.
 // Declared locally so we can safely narrow to it after the `down` guard.
@@ -35,32 +39,45 @@ type BVNVerified = {
 };
 
 export const POST = verifyRoute(async ({ user, req, respond }) => {
+  const t0 = Date.now();
+  console.log(`${TAG} ▶ start user=${short(user.id)}`);
+
   const db = getSupabaseAdmin() as any;
   const body = await req.json().catch(() => ({}));
   const bvn = String(body.idNumber ?? body.bvn ?? "");
   const imageBase64 = body.imageBase64;
 
+  console.log(`${TAG} payload user=${short(user.id)} idType=${body.idType} bvnLen=${bvn.length} imgLen=${imageBase64?.length ?? 0}`);
+
   if (String(body.idType ?? "bvn").toLowerCase() !== "bvn") {
+    console.log(`${TAG} ✖ INVALID_ID_TYPE user=${short(user.id)} idType=${body.idType}`);
     return respond({ error: "Only BVN verification is supported.", code: "INVALID_ID_TYPE" }, 400);
   }
   if (!/^\d{11}$/.test(bvn)) {
+    console.log(`${TAG} ✖ INVALID_ID_NUMBER user=${short(user.id)} bvnLen=${bvn.length}`);
     return respond({ error: "BVN must be exactly 11 digits.", code: "INVALID_ID_NUMBER" }, 400);
   }
   const img = validateBase64Image(imageBase64);
-  if (!img.ok) return respond({ error: img.error, code: "INVALID_IMAGE" }, 400);
+  if (!img.ok) {
+    console.log(`${TAG} ✖ INVALID_IMAGE user=${short(user.id)} reason=${img.error}`);
+    return respond({ error: img.error, code: "INVALID_IMAGE" }, 400);
+  }
 
   const [st, { data: me }] = await Promise.all([
     getKycStatus(user.id),
     db.from("users").select("full_name, kyc_cohort").eq("id", user.id).single(),
   ]);
+  console.log(`${TAG} status user=${short(user.id)} blocked=${st.blocked} identity=${st.steps.identity} cohort=${me?.kyc_cohort} name=${me?.full_name}`);
 
   if (st.blocked) {
+    console.log(`${TAG} ✖ REGION_UNSUPPORTED user=${short(user.id)}`);
     return respond(
       { error: "Verification isn't available in your region yet.", code: "REGION_UNSUPPORTED" },
       403,
     );
   }
   if (st.steps.identity === "done") {
+    console.log(`${TAG} ✔ cached identity user=${short(user.id)}`);
     return respond({
       success: true,
       cached: true,
@@ -70,6 +87,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     });
   }
   if (st.steps.identity === "review") {
+    console.log(`${TAG} ✖ UNDER_REVIEW user=${short(user.id)}`);
     return respond(
       { error: "Your verification is under review. We'll email you once it's done.", code: "UNDER_REVIEW" },
       409,
@@ -79,6 +97,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   // Existing customer (users.kyc_cohort = 'existing'): their wallet account already exists.
   // We only verify identity and save the result; we never create or rename anything.
   const legacy = me?.kyc_cohort === "existing";
+  console.log(`${TAG} legacy=${legacy} user=${short(user.id)}`);
 
   // One BVN = one account. Checked BEFORE spending money on the provider.
   const bvnHash = hashId("bvn", bvn);
@@ -89,6 +108,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     .neq("id", user.id)
     .maybeSingle();
   if (dup) {
+    console.log(`${TAG} ✖ BVN_ALREADY_USED user=${short(user.id)} dupOf=${short(dup.id)}`);
     return respond(
       {
         error: "This BVN is already linked to another Zidwell account. Contact support if this is a mistake.",
@@ -97,8 +117,10 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       409,
     );
   }
+  console.log(`${TAG} dup-check passed user=${short(user.id)}`);
 
   const rate = await checkAndIncrement(user.id, "identity", IDENTITY_RATE_LIMIT);
+  console.log(`${TAG} rate user=${short(user.id)} allowed=${rate.allowed} retryAfter=${rate.retryAfterSeconds ?? 0}`);
   if (!rate.allowed) {
     return respond(
       {
@@ -119,7 +141,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
         outcome,
         ...extra,
       });
-    } catch {
+      console.log(`${TAG} kyc_attempts insert user=${short(user.id)} outcome=${outcome}`, extra);
+    } catch (e) {
+      console.log(`${TAG} kyc_attempts insert FAILED user=${short(user.id)} outcome=${outcome}`, e);
       /* logging must never break verification */
     }
   };
@@ -138,7 +162,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   };
 
   // ── A. Liveness: a real person, not a photo or a screen ──
+  console.log(`${TAG} → liveness start user=${short(user.id)} min=${LIVENESS_MIN}`);
   const live = await checkLiveness(imageBase64, { bvn });
+  console.log(`${TAG} ← liveness user=${short(user.id)} down=${live.down} ok=${live.ok} percent=${live.percent}`);
   if (live.down) return providerDown();
   if (!live.ok || live.percent < LIVENESS_MIN) {
     await log(`liveness_failed:${live.percent.toFixed(1)}`);
@@ -153,7 +179,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   }
 
   // ── B. BVN lookup + face match against the BVN photo ──
+  console.log(`${TAG} → bvn+face start user=${short(user.id)}`);
   const r = await verifyBVNWithFace({ number: bvn, imageBase64, signupName: me?.full_name });
+  console.log(`${TAG} ← bvn+face user=${short(user.id)} down=${r.down} ok=${r.ok} faceMatched=${(r as any).faceMatched} faceConfidence=${(r as any).faceConfidence} ref=${(r as any).reference} verifiedName=${(r as any).verifiedName}`);
   if (r.down) return providerDown();
   if (!r.ok) {
     await log("bvn_rejected");
@@ -167,6 +195,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   const v = r as unknown as BVNVerified;
 
   if (!v.faceMatched || (FACE_MIN > 0 && (v.faceConfidence ?? 0) < FACE_MIN)) {
+    console.log(`${TAG} ✖ FACE_MISMATCH user=${short(user.id)} faceMatched=${v.faceMatched} confidence=${v.faceConfidence} min=${FACE_MIN}`);
     await log("face_mismatch", { face_score: v.faceConfidence, provider_reference: v.reference });
     return respond(
       {
@@ -182,6 +211,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   const nm = compareNames(me?.full_name || "", idName, { threshold: 0.6 });
   const needsReview = !idName || nm.score < NAME_REVIEW_BELOW;
   const now = new Date().toISOString();
+  console.log(`${TAG} name-check user=${short(user.id)} signup="${me?.full_name}" bvn="${idName}" score=${nm.score} matched=${nm.matched} needsReview=${needsReview}`);
 
   // never keep the plaintext BVN/NIN or any image in the JSON column
   const { bvn: _b, nin: _n, ...safeData } = (v.data ?? {}) as any;
@@ -199,15 +229,20 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   };
 
   if (needsReview) {
+    console.log(`${TAG} → db update needs_review user=${short(user.id)}`);
     const { error } = await db
       .from("users")
       .update({ ...common, verification_status: "needs_review" })
       .eq("id", user.id);
     if (error?.code === "23505") {
+      console.log(`${TAG} ✖ BVN_ALREADY_USED (on review update) user=${short(user.id)}`);
       return respond(
         { error: "This BVN is already linked to another Zidwell account.", code: "BVN_ALREADY_USED" },
         409,
       );
+    }
+    if (error) {
+      console.log(`${TAG} ⚠ review update error user=${short(user.id)} code=${error.code} msg=${error.message}`);
     }
     await log("needs_review", {
       face_score: v.faceConfidence,
@@ -224,6 +259,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     );
   }
 
+  console.log(`${TAG} → db update verified user=${short(user.id)} legacy=${legacy}`);
   const { error: upErr } = await db
     .from("users")
     .update({
@@ -246,6 +282,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     .or("identity_verified.is.null,identity_verified.eq.false");
 
   if (upErr) {
+    console.log(`${TAG} ✖ DB_UPDATE_FAILED user=${short(user.id)} code=${upErr.code} msg=${upErr.message}`);
     await log(`db_failed:${upErr.code ?? ""}`, { provider_reference: v.reference });
     if (upErr.code === "23505") {
       return respond(
@@ -258,12 +295,15 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       500,
     );
   }
+  console.log(`${TAG} ✔ db update ok user=${short(user.id)}`);
 
   await log("verified", {
     face_score: v.faceConfidence,
     name_score: nm.score,
     provider_reference: v.reference,
   });
+
+  console.log(`${TAG} ✔ DONE user=${short(user.id)} elapsedMs=${Date.now() - t0}`);
 
   return respond({
     success: true,
