@@ -107,6 +107,7 @@ Current suite:
 | `.../_components/*.test.tsx`      | Tabs, invoice line item, seller badge      |
 | `tests/app/utils/tax-calculation.test.ts`  | CIT, VAT, WHT, progressive PIT         |
 | `tests/app/components/ui/button.test.tsx`  | Button variants, `asChild`, a11y       |
+| `tests/app/components/VerificationBadge.test.tsx` | KYC badge follows the next step |
 
 ## End-to-end tests
 

@@ -146,6 +146,7 @@ describe("POST /api/verify/pin", () => {
     expect(res.body).toEqual({ success: true });
     expect(saved.pin_set).toBe(true);
     expect(saved.pin_attempts).toBe(0);
+    expect(saved.verification_step).toBe(2);
     expect(saved.transaction_pin).toMatch(/^\$2[aby]\$/);
     expect(saved.transaction_pin).not.toContain("7391");
   });

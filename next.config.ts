@@ -3,7 +3,10 @@ const nextConfig = {
   reactStrictMode: process.env.NODE_ENV === "production",
   images: {
     unoptimized: true,
-    domains: ["zidwell.com"],
+    remotePatterns: [
+      { protocol: "https", hostname: "zidwell.com" },
+      { protocol: "https", hostname: "www.zidwell.com" },
+    ],
     formats: ["image/webp", "image/avif"],
   },
 

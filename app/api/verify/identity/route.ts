@@ -269,6 +269,9 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       verification_status: "verified",
       kyc_level: "verified",
       verified_at: now,
+      // Persisted progress: 1 = identity done. Existing customers with no
+      // business step are already finished, so they jump to the last step.
+      verification_step: legacy && st.steps.business === "skipped" ? 4 : 1,
       // Existing accounts keep their name (their wallet account is already named after it).
       // New users take the BVN name because their wallet account is created from it.
       ...(legacy ? { verification_completed: true, kyc_completed_at: now } : { full_name: idName }),

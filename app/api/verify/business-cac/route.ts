@@ -204,7 +204,14 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
     );
   }
 
-  await db.from("users").update({ is_business_registered: true }).eq("id", userId);
+  await db
+    .from("users")
+    .update({
+      is_business_registered: true,
+      // Persisted progress: 3 = business (CAC) verified.
+      verification_step: 3,
+    })
+    .eq("id", userId);
 
   return respond({
     success: true,

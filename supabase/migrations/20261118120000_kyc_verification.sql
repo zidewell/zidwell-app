@@ -127,3 +127,7 @@ revoke all on function public.rate_limit_hit(text, int, int)  from public, anon,
 revoke all on function public.rate_limit_refund(text)         from public, anon, authenticated;
 revoke all on function public.rate_limit_reset(text)          from public, anon, authenticated;
 revoke all on function public.claim_provisioning(uuid)        from public, anon, authenticated;
+
+-- NOTE: no backfill of verification_step here on purpose. Existing users are
+-- corrected one at a time with the manual script in supabase/one-off/.
+-- New verifications write verification_step as each step completes.

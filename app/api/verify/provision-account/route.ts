@@ -150,6 +150,9 @@ export const POST = verifyRoute(async ({ user, respond }) => {
       verification_status: "verified",
       kyc_level: "verified",
       provision_status: "done",
+      // Persisted progress: 4 = wallet account created, verification complete.
+      verification_step: 4,
+      kyc_completed_at: new Date().toISOString(),
     })
     .eq("id", user.id);
 

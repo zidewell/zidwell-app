@@ -61,6 +61,8 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
       pin_attempts: 0,
       pin_locked_until: null,
       pin_updated_at: new Date().toISOString(),
+      // Persisted progress: 2 = PIN set (identity must be done to get here).
+      verification_step: 2,
     })
     .eq("id", user.id)
     .or("pin_set.is.null,pin_set.eq.false") // atomic: only if still unset
