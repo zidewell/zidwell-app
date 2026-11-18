@@ -32,7 +32,7 @@ type BVNVerified = {
   ok: true;
   down: false;
   faceMatched: boolean;
-  faceConfidence: number;
+  faceConfidence: number | null;
   verifiedName: string;
   reference: string;
   data: any;
@@ -181,7 +181,7 @@ export const POST = verifyRoute(async ({ user, req, respond }) => {
   // ── B. BVN lookup + face match against the BVN photo ──
   console.log(`${TAG} → bvn+face start user=${short(user.id)}`);
   const r = await verifyBVNWithFace({ number: bvn, imageBase64, signupName: me?.full_name });
-  console.log(`${TAG} ← bvn+face user=${short(user.id)} down=${r.down} ok=${r.ok} faceMatched=${(r as any).faceMatched} faceConfidence=${(r as any).faceConfidence} ref=${(r as any).reference} verifiedName=${(r as any).verifiedName}`);
+  console.log(`${TAG} ← bvn+face user=${short(user.id)} down=${r.down} ok=${r.ok} faceMatched=${(r as any).faceMatched} faceConfidence=${(r as any).faceConfidence} ref=${(r as any).reference} verifiedName=${(r as any).verifiedName} faceSource=${(r as any).faceSource}`);
   if (r.down) return providerDown();
   if (!r.ok) {
     await log("bvn_rejected");

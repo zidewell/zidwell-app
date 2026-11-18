@@ -98,6 +98,7 @@ Current suite:
 | `tests/lib/delivery-email-block.test.ts`| Fulfillment email blocks                   |
 | `tests/lib/buyer-identity.test.ts`      | Cookie/localStorage buyer identity         |
 | `tests/lib/kyc/status.test.ts`          | Verification step machine                  |
+| `tests/lib/prembly.test.ts`             | Prembly face-match/name parsing            |
 | `tests/lib/kyc/mode.test.ts`            | Mock/live switch and production guard      |
 | `tests/lib/api/verify-route.test.ts`    | Auth wrapper: 401/503/500/refresh          |
 | `tests/app/api/verify/pin/route.test.ts`| PIN setup: weak PINs, KYC gate, races      |
@@ -198,6 +199,27 @@ Components are colocated with the route that uses them:
 When adding a component, default to `<route>/_components/` and only promote it
 to `app/components/` once a second route needs it.
 
+## Debugging KYC / Prembly
+
+Two switches make provider behaviour visible without changing code:
+
+| Env var | Effect |
+| --- | --- |
+| `KYC_DEBUG=true` | Dumps the full Prembly response (images stripped) to the server log for every `bvn_w_face` call |
+| `PREMBLY_WEBHOOK_SECRET` | Optional shared secret for the webhook debug endpoint (`x-webhook-secret` header or `?secret=`) |
+
+A mismatch always logs the response **shape** — top-level keys, `data`/`bvn_data`
+keys, which `face_data` location was found, and the raw face message — even
+without `KYC_DEBUG`, so a failure is diagnosable from production logs.
+
+### Prembly webhook receiver
+
+Point Prembly's webhook URL at `/api/webhook/prembly` (GET it in a browser for a
+health check). It logs the event summary, all non-sensitive headers and the
+redacted payload, then always answers `200` so provider retries don't pile up
+while you debug. Images and base64 blobs are replaced with placeholders before
+logging.
+
 ## Testing gotchas in this repo
 
 - **Fake timers**: `lib/pin-cooldown.ts` and `computeNextDueDate` read
@@ -232,6 +254,13 @@ to `app/components/` once a second route needs it.
    falls back to `₦0` (`lib/dashboard-utils.ts`).
 5. **Fixed — `SellerBadge` crashed on an unknown tier.** `badgeConfig[tier]`
    was dereferenced without a guard; it now returns `null`.
+6. **Fixed — every BVN+face verification failed as `FACE_MISMATCH`.**
+   `verifyBVNWithFace` read `data.face_data`, but Prembly returns `face_data`
+   as a **sibling** of `status` (with bio data under `data`/`bvn_data`), so the
+   face block was always `{}` → `status !== true` → mismatch, even though the
+   provider said success. The parser now checks both locations, accepts
+   string booleans and string confidences, and logs the response shape on
+   failure. Covered by `tests/lib/prembly.test.ts`.
 
 ## Suggested next steps
 
