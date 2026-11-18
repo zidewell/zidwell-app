@@ -2,7 +2,7 @@
 
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import ReceiptGen from "@/app/components/Receipt-component/ReceiptGen";
+import ReceiptGen from "@/app/dashboard/services/receipt/_components/ReceiptGen";
 
 import { Button } from "@/app/components/ui/button";
 import { useUserContextData } from "@/app/context/userData";

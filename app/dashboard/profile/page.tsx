@@ -7,12 +7,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/app/components/ui/button";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
-import ProfileHeader from "@/app/components/profile-operations/ProfileHeader";
-import PersonalKYCTab from "@/app/components/profile-operations/PersonalKYCTab";
-import BusinessKYCTab from "@/app/components/profile-operations/BusinessKYCTab";
-import SecurityTab from "@/app/components/profile-operations/SecurityTab";
-import SubscriptionSection from "@/app/components/profile-operations/SubscriptionSection";
-import WalletCard from "@/app/components/profile-operations/WalletCard";
+import ProfileHeader from "@/app/dashboard/profile/_components/ProfileHeader";
+import PersonalKYCTab from "@/app/dashboard/profile/_components/PersonalKYCTab";
+import BusinessKYCTab from "@/app/dashboard/profile/_components/BusinessKYCTab";
+import SecurityTab from "@/app/dashboard/profile/_components/SecurityTab";
+import SubscriptionSection from "@/app/dashboard/profile/_components/SubscriptionSection";
+import WalletCard from "@/app/dashboard/profile/_components/WalletCard";
 import { useUserContextData } from "@/app/context/userData";
 import { useSubscription } from "@/app/hooks/useSubscripion";
 

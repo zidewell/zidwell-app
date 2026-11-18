@@ -1,7 +1,7 @@
 "use client";
 
 import Carousel from "@/app/components/Carousel";
-import Onboarding from "@/app/components/Onboarding";
+import Onboarding from "@/app/auth/signup/_components/Onboarding";
 import { TooltipProvider } from "@/app/components/ui/tooltip";
 import { Suspense } from "react";
 

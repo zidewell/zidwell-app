@@ -1,7 +1,7 @@
 "use client";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import ElectricityBills from "@/app/components/Electricity";
+import ElectricityBills from "@/app/dashboard/services/buy-power/_components/Electricity";
 import { useState } from "react";
 
 export default function ElectricityPage() {

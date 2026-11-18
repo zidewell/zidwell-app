@@ -1,7 +1,7 @@
 "use client";
-import { TallyEmbed } from "../components/finance-landing-components/get-started-onboarding/TallyEmbed";
-import { ProcessStep } from "../components/finance-landing-components/get-started-onboarding/ProcessStep";
-import { TrustBadge } from "../components/finance-landing-components/get-started-onboarding/TrustBadge";
+import { TallyEmbed } from "@/app/f-onboarding/_components/TallyEmbed";
+import { ProcessStep } from "@/app/f-onboarding/_components/ProcessStep";
+import { TrustBadge } from "@/app/f-onboarding/_components/TrustBadge";
 import { ClipboardCheck, Search, Phone, Handshake, Clock } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";

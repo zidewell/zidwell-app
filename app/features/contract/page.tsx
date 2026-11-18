@@ -9,10 +9,10 @@ const metadata = generatePageMetadata({
 });
 
 
-import Features from "@/app/components/smart-contract-components/Features";
-import Pricing from "@/app/components/smart-contract-components/Pricing";
-import SmartContractHero from "@/app/components/smart-contract-components/SmartContractHero";
-import SmartContractStep from "@/app/components/smart-contract-components/SmartContractStep";
+import Features from "@/app/features/contract/_components/Features";
+import Pricing from "@/app/features/contract/_components/Pricing";
+import SmartContractHero from "@/app/features/contract/_components/SmartContractHero";
+import SmartContractStep from "@/app/features/contract/_components/SmartContractStep";
 import { useSubscription } from "@/app/hooks/useSubscripion";
 import { ArrowLeft } from "lucide-react"; 
 import { useRouter } from "next/navigation";

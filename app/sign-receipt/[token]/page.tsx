@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { notFound } from "next/navigation";
-import SignReceiptForm from "@/app/components/SignReceiptForm"; 
+import SignReceiptForm from "@/app/sign-receipt/[token]/_components/SignReceiptForm"; 
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,

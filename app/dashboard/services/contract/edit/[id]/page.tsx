@@ -3,7 +3,7 @@
 
 import { useState, useEffect } from "react";
 import RichTextArea from "@/app/components/sign-contract-form-component/RichTextArea";
-import SignContractInput from "@/app/components/sign-contract-form-component/SignContractInput";
+import SignContractInput from "@/app/dashboard/services/contract/edit/[id]/_components/SignContractInput";
 import SignContractToggle from "@/app/components/sign-contract-form-component/SignContractToggle";
 import PreviewTab from "@/app/components/sign-contract-form-component/PreviewTab";
 import {

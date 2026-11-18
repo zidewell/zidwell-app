@@ -1,6 +1,6 @@
 "use client";
 
-import CreatePaymentLink from "@/app/components/payment-page-components/CreatePaymentLink";
+import CreatePaymentLink from "@/app/dashboard/services/payment/create-link/_components/CreatePaymentLink";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import { useState } from "react";

@@ -1,6 +1,6 @@
 import { ZidwellShell } from "@/app/components/zidwell-shell";
 import { StorePage } from "@/app/components/store-page";
-import { AnalyticsDashboard } from "@/app/components/store/analytics";
+import { AnalyticsDashboard } from "@/app/dashboard/services/payment/store/analytics/_components/analytics";
 
 export const metadata = {
   title: "Analytics — Zidwell Online Store",

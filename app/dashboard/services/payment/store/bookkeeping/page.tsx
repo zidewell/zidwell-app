@@ -1,6 +1,6 @@
 import { ZidwellShell } from "@/app/components/zidwell-shell";
 import { StorePage } from "@/app/components/store-page";
-import { BookkeepingDashboard } from "@/app/components/store/bookkeeping";
+import { BookkeepingDashboard } from "@/app/dashboard/services/payment/store/bookkeeping/_components/bookkeeping";
 
 export const metadata = {
   title: "Bookkeeping — Zidwell Online Store",

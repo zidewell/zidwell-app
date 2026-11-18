@@ -1,8 +1,8 @@
 "use client";
 import React from "react";
 import { Shield, Smartphone, Tv, Zap } from "lucide-react";
-import BillTableSection from "../components/BillTableSrction";
-import { billPlans } from "../components/bills-data/billProviders";
+import BillTableSection from "@/app/platform-services/_components/BillTableSrction";
+import { billPlans } from "@/app/platform-services/_components/billProviders";
 import { Nav } from "../components/home-component/Nav";
 
 

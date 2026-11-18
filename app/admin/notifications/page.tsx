@@ -7,7 +7,7 @@ import AdminLayout from "@/app/components/admin-components/layout";
 import AdminTable from "@/app/components/admin-components/AdminTable";
 import KPICard from "@/app/components/admin-components/KPICard";
 import Loader from "@/app/components/Loader";
-import RichTextEditor from "@/app/components/admin-components/RichTextEditor";
+import RichTextEditor from "@/app/admin/notifications/_components/RichTextEditor";
 import { Input } from "@/app/components/ui/input";
 import { Select } from "@/app/components/ui/select";
 import { Button } from "@/app/components/ui/button";

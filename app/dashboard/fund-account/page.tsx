@@ -1,7 +1,7 @@
 "use client";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
-import FundAccountMethods from "@/app/components/FundAccount";
+import FundAccountMethods from "@/app/dashboard/fund-account/_components/FundAccount";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/app/components/ui/button";
 import { useRouter } from "next/navigation";

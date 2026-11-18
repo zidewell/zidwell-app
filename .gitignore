@@ -12,6 +12,11 @@
 
 # testing
 /coverage
+/playwright-report
+/test-results
+
+# local npm caches (used when the global cache is not writable)
+/.npm-cache*
 
 # next.js
 /.next/

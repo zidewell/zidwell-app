@@ -3,7 +3,7 @@
 import { useState } from "react";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import { JournalDashboard } from "@/app/components/journal/JournalDashboard";
+import { JournalDashboard } from "@/app/dashboard/services/bookkeeping/_components/JournalDashboard";
 import { JournalProvider } from "@/app/context/JournalContext";
 
 function BookkeepingPage() {

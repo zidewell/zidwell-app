@@ -5,17 +5,17 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import AboutSection from "../components/finance-landing-components/AboutSection";
-import ClienteleSection from "../components/finance-landing-components/ClientelSection";
-import CTASection from "../components/finance-landing-components/CTASection";
-import Footer from "../components/finance-landing-components/Footer";
-import HeroSection from "../components/finance-landing-components/HeroSection";
-import Navbar from "../components/finance-landing-components/Navbar";
-import PricingSection from "../components/finance-landing-components/PricingSection";
-import ProcessSection from "../components/finance-landing-components/ProcessSection";
-import ServicesSection from "../components/finance-landing-components/ServicesSection";
-import TestimonialsSection from "../components/finance-landing-components/TestimonialsSection";
-import WhyUsSection from "../components/finance-landing-components/WhyUseSection";
+import AboutSection from "@/app/accountants/_components/AboutSection";
+import ClienteleSection from "@/app/accountants/_components/ClientelSection";
+import CTASection from "@/app/accountants/_components/CTASection";
+import Footer from "@/app/accountants/_components/Footer";
+import HeroSection from "@/app/accountants/_components/HeroSection";
+import Navbar from "@/app/accountants/_components/Navbar";
+import PricingSection from "@/app/accountants/_components/PricingSection";
+import ProcessSection from "@/app/accountants/_components/ProcessSection";
+import ServicesSection from "@/app/accountants/_components/ServicesSection";
+import TestimonialsSection from "@/app/accountants/_components/TestimonialsSection";
+import WhyUsSection from "@/app/accountants/_components/WhyUseSection";
 import Aos from "aos";
 
 const animations = [

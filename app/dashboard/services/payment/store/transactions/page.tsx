@@ -1,6 +1,6 @@
 import { ZidwellShell } from "@/app/components/zidwell-shell";
 import { StorePage } from "@/app/components/store-page";
-import { TransactionsList } from "@/app/components/store/transactions";
+import { TransactionsList } from "@/app/dashboard/services/payment/store/transactions/_components/transactions";
 
 export const metadata = {
   title: "Transactions — Zidwell Online Store",

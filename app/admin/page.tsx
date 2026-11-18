@@ -5,7 +5,7 @@ import React, { useMemo } from "react";
 import useSWR from "swr";
 import AdminLayout from "@/app/components/admin-components/layout";
 import KPICard from "@/app/components/admin-components/KPICard";
-import GrowthIndicator from "@/app/components/admin-components/dashboard/GrowthIndicator";
+import GrowthIndicator from "@/app/admin/_components/GrowthIndicator";
 import Loader from "@/app/components/Loader";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/app/lib/dashboard-utils";

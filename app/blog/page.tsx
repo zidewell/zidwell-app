@@ -3,13 +3,13 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useBlog } from "@/app/context/BlogContext";
-import BlogHeader from "../components/blog-components/blog/BlogHeader";
+import BlogHeader from "@/app/blog/_components/BlogHeader";
 import BlogSidebar from "../components/blog-components/blog/BlogSideBar";
-import BlogCard from "../components/blog-components/blog/BlogCard";
-import AdPlaceholder from "../components/blog-components/blog/Adpaceholder";
+import BlogCard from "@/app/blog/_components/BlogCard";
+import AdPlaceholder from "@/app/blog/_components/Adpaceholder";
 import { Button } from "../components/ui/button";
 import { Loader2 } from "lucide-react";
-import { BlogPost as BlogPostType } from "../components/blog-components/blog/types/blog";
+import { BlogPost as BlogPostType } from "@/app/blog/_components/blog";
 
 const POSTS_PER_PAGE = 4;
 const INITIAL_POSTS_COUNT = 4;

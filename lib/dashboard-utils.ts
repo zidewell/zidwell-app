@@ -3,7 +3,7 @@ import { RangeOption } from "@/types/admin-dashoard";
 
 export const formatCurrency = (value: number | string) => {
   const n = Number(value || 0);
-  if (n === 0) return "₦0";
+  if (!Number.isFinite(n) || n === 0) return "₦0";
   return n.toLocaleString("en-NG", {
     style: "currency",
     currency: "NGN",

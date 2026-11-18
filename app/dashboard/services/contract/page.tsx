@@ -2,7 +2,7 @@
 
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import ContractGen from "@/app/components/sign-contract-form-component/ContractGen";
+import ContractGen from "@/app/dashboard/services/contract/_components/ContractGen";
 
 import { Button } from "@/app/components/ui/button";
 import { useUserContextData } from "@/app/context/userData";

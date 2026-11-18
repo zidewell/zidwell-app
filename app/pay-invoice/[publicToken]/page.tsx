@@ -7,7 +7,7 @@ import { Separator } from "@/app/components/ui/separator";
 import DownloadInvoiceButton from "../downloadButton";
 
 import { ToastProvider } from "@/app/components/ui/toast";
-import PaymentForm from "../../components/Invoice-components/PaymentForm";
+import PaymentForm from "@/app/pay-invoice/[publicToken]/_components/PaymentForm";
 
 interface InvoiceItem {
   id: string;

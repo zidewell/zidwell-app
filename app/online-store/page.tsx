@@ -27,9 +27,9 @@ import {
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { ZidStorePricing } from "../components/home-component/ZidStorePricing";
-import { SubscriptionBadge } from "../components/store/SubscriptionBadge";
-import { useScrollToQuery } from "../components/store/useScrollToQuery";
+import { ZidStorePricing } from "@/app/online-store/_components/ZidStorePricing";
+import { SubscriptionBadge } from "@/app/online-store/_components/SubscriptionBadge";
+import { useScrollToQuery } from "@/app/online-store/_components/useScrollToQuery";
 import { useUserContextData } from "@/app/context/userData";
 
 const heading = "font-['Space_Grotesk',sans-serif]";

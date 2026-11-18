@@ -1,7 +1,7 @@
 // app/store/wallet/page.tsx
 import { ZidwellShell } from "@/app/components/zidwell-shell";
 import { StorePage } from "@/app/components/store-page";
-import { StoreWallet } from "@/app/components/store/wallet";
+import { StoreWallet } from "@/app/dashboard/services/payment/store/wallet/_components/wallet";
 
 export const metadata = {
   title: "Store Wallet — Zidwell Online Store",

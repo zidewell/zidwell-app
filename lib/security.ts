@@ -1,6 +1,6 @@
 // lib/security.ts
-import { NextRequest } from "next/server";
-import { SupabaseClient } from "@supabase/supabase-js";
+import type { NextRequest } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { randomBytes } from "crypto";
 
 export interface GeoLocation {

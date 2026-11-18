@@ -29,7 +29,7 @@ import { toast } from "sonner";
 import { DateFilter } from "@/app/components/date-filter";
 import type { DateRange } from "react-day-picker";
 import { getSellerTier } from "@/app/lib/store-tier";
-import { SellerBadge } from "@/app/components/store/SellerBadge";
+import { SellerBadge } from "@/app/dashboard/services/payment/dashboard/_components/SellerBadge";
 import { type PeriodKey } from "@/app/components/date-filter";
 import {
   DropdownMenu,

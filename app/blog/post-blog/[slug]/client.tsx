@@ -15,7 +15,7 @@ import Swal from "sweetalert2";
 import Image from "next/image";
 const DEFAULT_IMAGE =
   "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSBF9jAdhX2MuVy2aLW60NI0D7FZn5LdFs1LY9CXyweMw&s=10";
-import CommentSection from "@/app/components/blog-components/blog/CommentSection";
+import CommentSection from "@/app/blog/post-blog/[slug]/_components/CommentSection";
 import BlogSidebar from "@/app/components/blog-components/blog/BlogSideBar";
 
 interface BlogPost {

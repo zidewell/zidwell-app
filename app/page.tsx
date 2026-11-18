@@ -1,17 +1,17 @@
 // app/page.tsx
 import { Nav } from "./components/home-component/Nav";
-import { Hero } from "./components/home-component/Hero";
-import { TrustMarquee } from "./components/home-component/TrustMarquee";
-import { ToolsBento } from "./components/home-component/ToolsBento";
-import { EditorialQuote } from "./components/home-component/EditorialQuote";
-import { PricingNew } from "./components/home-component/PricingNew";
-import { FAQNew } from "./components/home-component/FAQNew";
+import { Hero } from "@/app/_components/Hero";
+import { TrustMarquee } from "@/app/_components/TrustMarquee";
+import { ToolsBento } from "@/app/_components/ToolsBento";
+import { EditorialQuote } from "@/app/_components/EditorialQuote";
+import { PricingNew } from "@/app/_components/PricingNew";
+import { FAQNew } from "@/app/_components/FAQNew";
 import Footer from "./components/home-component/Footer";
-import { HowItWorks } from "./components/home-component/HowItWorks";
+import { HowItWorks } from "@/app/_components/HowItWorks";
 
-import { ZidStoreSection } from "./components/home-component/ZidStoreSection";
-import { VideoTestimonials } from "./components/home-component/VideoTestimonials";
-import { GradientCTA } from "./components/home-component/GradientCTA";
+import { ZidStoreSection } from "@/app/_components/ZidStoreSection";
+import { VideoTestimonials } from "@/app/_components/VideoTestimonials";
+import { GradientCTA } from "@/app/_components/GradientCTA";
 import RecentArticles from "./components/dashboard-component/RecentArticles";
 
 export default function HomePage() {

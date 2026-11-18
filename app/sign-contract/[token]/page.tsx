@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
-import ContractSigningPage from "@/app/components/sign-contract-form-component/ContractSigningPage"; 
+import ContractSigningPage from "@/app/sign-contract/[token]/_components/ContractSigningPage"; 
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { JournalEntry, Category, JournalType, DEFAULT_CATEGORIES, PeriodSummary } from '../components/journal/types';
+import { JournalEntry, Category, JournalType, DEFAULT_CATEGORIES, PeriodSummary } from '@/app/dashboard/services/bookkeeping/_components/types';
 import {
   startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth,
   startOfYear, endOfYear, isWithinInterval, parseISO

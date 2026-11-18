@@ -13,7 +13,7 @@ import { Button } from "@/app/components/ui/button";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/app/lib/dashboard-utils";
 import Swal from "sweetalert2";
-import AddUserModal from "@/app/components/admin-components/AddUserModal";
+import AddUserModal from "@/app/admin/users/_components/AddUserModal";
 import Link from "next/link";
 import { Users } from "lucide-react";
 

@@ -2,7 +2,7 @@
 "use client";
 
 
-import CreatePage from "@/app/components/payment-page-components/CreatePage";
+import CreatePage from "@/app/dashboard/services/payment/create/_components/CreatePage";
 
 export default function CreatePaymentPage() {
   return <CreatePage />;

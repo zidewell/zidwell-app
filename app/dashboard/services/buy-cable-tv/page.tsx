@@ -1,5 +1,5 @@
 "use client";
-import CableBills from "@/app/components/CableBills";
+import CableBills from "@/app/dashboard/services/buy-cable-tv/_components/CableBills";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import { useState } from "react";

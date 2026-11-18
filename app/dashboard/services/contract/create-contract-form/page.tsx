@@ -2,7 +2,7 @@
 "use client";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import SignContractForm from "@/app/components/sign-contract-form-component/SignContractForm";
+import SignContractForm from "@/app/dashboard/services/contract/create-contract-form/_components/SignContractForm";
 import { useState } from "react";
 
 const ContractForm = () => {

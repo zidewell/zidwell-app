@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import Carousel from "@/app/components/Carousel";
-import IdentityVerificationFlow from "@/app/components/IdentityVerificationFlow";
+import IdentityVerificationFlow from "@/app/verification/_components/IdentityVerificationFlow";
 
 function VerificationPageInner() {
   const router = useRouter();

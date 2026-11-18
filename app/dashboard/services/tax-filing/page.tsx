@@ -2,7 +2,7 @@
 "use client";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import TaxCalculator from "@/app/components/tax-filling-components/TaxCalculator";
+import TaxCalculator from "@/app/dashboard/services/tax-filing/_components/TaxCalculator";
 import { Button } from "@/app/components/ui/button";
 import { useSubscription } from "@/app/hooks/useSubscripion";
 import { ArrowLeft, Crown, Zap, Star } from "lucide-react";

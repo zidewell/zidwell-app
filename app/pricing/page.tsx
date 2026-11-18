@@ -7,7 +7,7 @@ import { Check, Loader2, ArrowLeft, Crown, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { useSubscription } from "../hooks/useSubscripion";
 import { useUserContextData } from "../context/userData";
-import { SubscriptionBadge } from "../components/subscription-components/subscriptionBadges";
+import { SubscriptionBadge } from "@/app/pricing/_components/subscriptionBadges";
 import Footer from "../components/home-component/Footer";
 import { Nav } from "../components/home-component/Nav";
 import {

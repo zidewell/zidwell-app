@@ -3,7 +3,7 @@
 
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
-import CreateInvoice from "@/app/components/Invoice-components/CreateInvoice";
+import CreateInvoice from "@/app/dashboard/services/create-invoice/create/_components/CreateInvoice";
 import { useState } from "react";
 
 export default function CreateInvoicePage() {

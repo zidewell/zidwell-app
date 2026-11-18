@@ -1,5 +1,5 @@
 "use client";
-import AirtimePurchase from "@/app/components/Airtime";
+import AirtimePurchase from "@/app/dashboard/services/buy-airtime/_components/Airtime";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
 import { useState } from "react";

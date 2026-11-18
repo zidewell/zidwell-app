@@ -169,11 +169,14 @@ export function extractEntitiesForPage(
       : null
     : null;
 
+  // Account count wins; otherwise use metadata only when it is a real,
+  // positive number (Number(undefined) is NaN, which `??` would keep).
+  const metaInstallmentCount = Number(meta.installmentCount);
   const effectiveInstallmentCount =
     accountInstallmentCount ??
-    Number(meta.installmentCount) ??
-    installmentCount ??
-    1;
+    (Number.isFinite(metaInstallmentCount) && metaInstallmentCount > 0
+      ? metaInstallmentCount
+      : installmentCount ?? 1);
 
   switch (pageType) {
     // ─────────────────────────────────────────────

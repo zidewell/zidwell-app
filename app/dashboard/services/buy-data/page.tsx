@@ -1,7 +1,7 @@
 "use client";
 import DashboardHeader from "@/app/components/dashboard-component/DashboardHeader";
 import DashboardSidebar from "@/app/components/dashboard-component/DashboardSidebar";
-import DataBundlePurchase from "@/app/components/DataBundle";
+import DataBundlePurchase from "@/app/dashboard/services/buy-data/_components/DataBundle";
 import { useState } from "react";
 
 export default function DataPage() {
