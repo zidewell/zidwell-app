@@ -41,10 +41,6 @@ type AccountTier = (typeof VALID_ACCOUNT_TIERS)[number];
 // A user is "truly verified" if EITHER:
 //   • public.users.email_verified === true  (canonical flag), OR
 //   • auth.users.email_confirmed_at is set  (magic-link drift case)
-//
-// We check auth because a user who confirmed via Supabase magic link
-// has email_confirmed_at set but public.users.email_verified often
-// remains false — the exact bug we've been fixing.
 // ═════════════════════════════════════════════════════════════
 async function isUserTrulyVerified(
   userId: string,
@@ -240,11 +236,7 @@ async function handleAdminCreation(req: NextRequest, body: any) {
     );
 
     // Upgrade path — only if the user is NOT verified AND has no admin role
-    if (
-      !verified &&
-      requestedRole !== "user" &&
-      !existingUser.admin_role
-    ) {
+    if (!verified && requestedRole !== "user" && !existingUser.admin_role) {
       const { error: upgradeError } = await supabase
         .from("users")
         .update({
@@ -312,7 +304,6 @@ async function handleAdminCreation(req: NextRequest, body: any) {
     }
 
     // Unverified existing user, role="user" requested → refuse
-    // (Admin should use "Resend verification" instead of creating a dup)
     return NextResponse.json(
       {
         error:
@@ -368,7 +359,7 @@ async function handleAdminCreation(req: NextRequest, body: any) {
   const trialEndsAt = new Date();
   trialEndsAt.setDate(trialEndsAt.getDate() + 30);
 
-  // 8. Create users row — matches schema EXACTLY + tier fields
+  // 8. Create users row
   const { data: newUser, error: userError } = await supabase
     .from("users")
     .insert({
@@ -454,9 +445,6 @@ async function handleAdminCreation(req: NextRequest, body: any) {
       face_liveness_verified: false,
       face_comparison_verified: false,
       has_business_account_pro: false,
-      // ═══════════════════════════════════════════════════
-      // ✅ NEW — Account tier + custom fee overrides
-      // ═══════════════════════════════════════════════════
       account_tier: finalTier,
       custom_outflow_percent: parsedCustomPercent,
       custom_outflow_min: parsedCustomMin,
@@ -509,13 +497,6 @@ async function handleAdminCreation(req: NextRequest, body: any) {
           : process.env.NEXT_PUBLIC_BASE_URL;
 
       const verificationLink = `${baseUrl}/auth/verify?token=${verificationToken}&email=${encodeURIComponent(email)}`;
-
-      const roleDisplay =
-        requestedRole === "user"
-          ? "User"
-          : requestedRole
-              .replace(/_/g, " ")
-              .replace(/\b\w/g, (c) => c.toUpperCase());
 
       const tierDisplay =
         finalTier === "tier_1"
@@ -624,13 +605,11 @@ async function handleAdminCreation(req: NextRequest, body: any) {
 }
 
 // ═════════════════════════════════════════════════════════════
-// 🌍 PUBLIC SIGNUP HANDLER — CORRECTED
+// 🌍 PUBLIC SIGNUP HANDLER — FIXED
 //
-// The old version deleted any user whose public.users.email_verified
-// was false — catastrophic when the user confirmed via Supabase
-// magic link (auth confirmed but DB flag still false).
-//
-// New version: auth-check first. Only delete truly abandoned signups.
+// One email = one account. We NEVER delete an existing account
+// (verified or unverified) to allow re-registration. Any existing
+// account blocks the signup with a clear 409 + hint.
 // ═════════════════════════════════════════════════════════════
 async function handlePublicSignup(req: NextRequest, body: any) {
   const {
@@ -651,12 +630,13 @@ async function handlePublicSignup(req: NextRequest, body: any) {
   }
 
   const clientInfo = getClientInfo(req.headers);
+  const normalizedEmail = String(email).toLowerCase().trim();
 
-  // ── Existing-user check — MUST consult auth before deleting ──
+  // ── Existing-user check — block ALL re-registration ──
   const { data: existingUser } = await supabase
     .from("users")
     .select("id, email_verified, email, admin_role")
-    .eq("email", email.toLowerCase())
+    .eq("email", normalizedEmail)
     .maybeSingle();
 
   if (existingUser) {
@@ -666,7 +646,7 @@ async function handlePublicSignup(req: NextRequest, body: any) {
     );
 
     if (verified) {
-      // Never delete a verified account. Reject with a clear message.
+      // Verified account → never allow a second registration
       return NextResponse.json(
         {
           error:
@@ -677,59 +657,20 @@ async function handlePublicSignup(req: NextRequest, body: any) {
       );
     }
 
-    // Safe to delete abandoned, unverified signup
-    console.log(
-      `🧹 Deleting abandoned unverified signup for ${existingUser.email} (${existingUser.id})`,
+    // Unverified existing account → still block. Do NOT delete.
+    // User should resend verification instead of re-registering.
+    return NextResponse.json(
+      {
+        error:
+          "An account with this email already exists but hasn't been verified yet. Please check your inbox for the verification email, or request a new verification link.",
+        code: "email_exists_unverified",
+        hint: "Use 'Resend verification email' on the login page",
+      },
+      { status: 409 },
     );
-
-    const { error: authDelErr } = await supabase.auth.admin.deleteUser(
-      existingUser.id,
-    );
-    if (authDelErr) {
-      console.warn(
-        "[register] auth delete failed, will still try public.users:",
-        authDelErr.message,
-      );
-    }
-
-    const { error: dbDelErr } = await supabase
-      .from("users")
-      .delete()
-      .eq("id", existingUser.id);
-
-    if (dbDelErr) {
-      console.error(
-        "[register] failed to delete abandoned signup from public.users:",
-        dbDelErr.message,
-      );
-      // Don't fail the request — we'll proceed to create the new one,
-      // but the user will get a 409 from auth.createUser below if the
-      // old auth row survived.
-    }
-
-    // Audit log the cleanup
-    try {
-      await createAuditLog({
-        userId: undefined, // public signup — no admin actor
-        userEmail: existingUser.email,
-        action: "delete_abandoned_signup",
-        resourceType: "User",
-        resourceId: existingUser.id,
-        description: `Deleted abandoned unverified signup for ${existingUser.email} to allow re-registration`,
-        metadata: {
-          email: existingUser.email,
-          reason: "unverified_re_signup",
-          authDeleteFailed: !!authDelErr,
-          dbDeleteFailed: !!dbDelErr,
-        },
-        ipAddress: clientInfo.ipAddress,
-        userAgent: clientInfo.userAgent,
-      });
-    } catch (auditErr) {
-      console.warn("[register] audit log failed:", auditErr);
-    }
   }
 
+  // ── New user path ──
   const hashedPassword = await bcrypt.hash(password, 10);
 
   let hashedPin = null;
@@ -755,7 +696,7 @@ async function handlePublicSignup(req: NextRequest, body: any) {
 
   const { data: authData, error: authError } =
     await supabase.auth.admin.createUser({
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       password: password,
       email_confirm: false,
       user_metadata: {
@@ -797,7 +738,7 @@ async function handlePublicSignup(req: NextRequest, body: any) {
     .insert({
       id: userId,
       full_name: fullName,
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       phone: phone,
       transaction_pin: hashedPin,
       pin_set: !!hashedPin,
@@ -886,6 +827,19 @@ async function handlePublicSignup(req: NextRequest, body: any) {
   if (userError) {
     console.error("❌ User insert error:", userError);
     await supabase.auth.admin.deleteUser(userId);
+
+    // Unique-violation backstop (needs unique index on lower(email))
+    if ((userError as any).code === "23505") {
+      return NextResponse.json(
+        {
+          error:
+            "An account with this email already exists. If you can't log in, use 'Forgot password'.",
+          code: "email_already_registered",
+        },
+        { status: 409 },
+      );
+    }
+
     return NextResponse.json(
       { error: "Failed to create user profile: " + userError.message },
       { status: 500 },
@@ -964,11 +918,11 @@ async function handlePublicSignup(req: NextRequest, body: any) {
           ? process.env.NEXT_PUBLIC_DEV_URL
           : process.env.NEXT_PUBLIC_BASE_URL;
 
-      const verificationLink = `${baseUrl}/auth/verify?token=${verificationToken}&email=${encodeURIComponent(email)}`;
+      const verificationLink = `${baseUrl}/auth/verify?token=${verificationToken}&email=${encodeURIComponent(normalizedEmail)}`;
 
       await transporter.sendMail({
         from: `"Zidwell" <${process.env.EMAIL_USER}>`,
-        to: email,
+        to: normalizedEmail,
         subject: "Verify your Zidwell account",
         html: emailShell({
           title: "Verify your Zidwell account",
@@ -1002,7 +956,7 @@ async function handlePublicSignup(req: NextRequest, body: any) {
       requiresVerification: true,
       user: {
         id: userId,
-        email: email.toLowerCase(),
+        email: normalizedEmail,
         full_name: fullName,
         phone: phone,
         business_name: businessName || null,
