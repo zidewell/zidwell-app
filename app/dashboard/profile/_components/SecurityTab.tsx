@@ -14,7 +14,7 @@ const SecurityTab: React.FC = () => {
   const [, setSignatureLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const isBvnNotSubmitted = userData?.bvnVerification === "not_submitted";
+  const verificationRequired = userData?.kycVerified !== true;
 
   const inputBase =
     "w-full bg-(--bg-primary) border border-(--border-color) rounded-lg px-3 py-2 text-sm font-body text-(--text-primary) placeholder:text-(--text-secondary) transition-colors focus:outline-none focus:border-(--color-accent-yellow) focus:ring-2 focus:ring-(--color-accent-yellow)/20 disabled:opacity-50 disabled:cursor-not-allowed";
@@ -49,8 +49,8 @@ const SecurityTab: React.FC = () => {
   };
 
   const handlePinChange = async () => {
-    if (isBvnNotSubmitted) {
-      Swal.fire({ icon: "warning", title: "BVN Verification Required", text: "Please submit your BVN for verification before changing your transaction PIN.", confirmButtonColor: "var(--color-accent-yellow)" });
+    if (verificationRequired) {
+      Swal.fire({ icon: "warning", title: "Verification Required", text: "Please complete verification before changing your transaction PIN.", confirmButtonColor: "var(--color-accent-yellow)" });
       return;
     }
     const newErrors: Record<string, string> = {};
@@ -130,18 +130,18 @@ const SecurityTab: React.FC = () => {
       <div className="bg-(--bg-primary) border border-(--border-color) rounded-xl p-6 space-y-4 shadow-soft">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-(--text-secondary)">Change Transaction PIN</h3>
-          {isBvnNotSubmitted && (
+          {verificationRequired && (
             <div className="flex items-center gap-1 text-amber-600 dark:text-amber-400 text-xs font-medium">
-              <AlertCircle className="w-3 h-3" /> BVN Required
+              <AlertCircle className="w-3 h-3" /> Verification Required
             </div>
           )}
         </div>
 
-        {isBvnNotSubmitted && (
+        {verificationRequired && (
           <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
             <p className="text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>You need to submit your BVN for verification before you can change your transaction PIN. Please go to the Profile tab to complete your BVN verification.</span>
+              <span>You need to complete verification before you can change your transaction PIN. Please go to the verification page to finish your KYC.</span>
             </p>
           </div>
         )}
@@ -151,7 +151,7 @@ const SecurityTab: React.FC = () => {
           <input id="cur-pin" type="password" inputMode="numeric" maxLength={4}
             value={pins.current}
             onChange={(e) => setPins((p) => ({ ...p, current: e.target.value.replace(/\D/g, "") }))}
-            className={inputCls("currentPin")} disabled={loading.pin || isBvnNotSubmitted} />
+            className={inputCls("currentPin")} disabled={loading.pin || verificationRequired} />
           {errors.currentPin && <p className={errCls}>{errors.currentPin}</p>}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -160,7 +160,7 @@ const SecurityTab: React.FC = () => {
             <input id="new-pin" type="password" inputMode="numeric" maxLength={4}
               value={pins.new}
               onChange={(e) => setPins((p) => ({ ...p, new: e.target.value.replace(/\D/g, "") }))}
-              className={inputCls("newPin")} disabled={loading.pin || isBvnNotSubmitted} />
+              className={inputCls("newPin")} disabled={loading.pin || verificationRequired} />
             {errors.newPin && <p className={errCls}>{errors.newPin}</p>}
           </div>
           <div>
@@ -168,17 +168,17 @@ const SecurityTab: React.FC = () => {
             <input id="conf-pin" type="password" inputMode="numeric" maxLength={4}
               value={pins.confirm}
               onChange={(e) => setPins((p) => ({ ...p, confirm: e.target.value.replace(/\D/g, "") }))}
-              className={inputCls("confirmPin")} disabled={loading.pin || isBvnNotSubmitted} />
+              className={inputCls("confirmPin")} disabled={loading.pin || verificationRequired} />
             {errors.confirmPin && <p className={errCls}>{errors.confirmPin}</p>}
           </div>
         </div>
-        <button type="button" onClick={handlePinChange} disabled={loading.pin || isBvnNotSubmitted}
+        <button type="button" onClick={handlePinChange} disabled={loading.pin || verificationRequired}
           className={`w-full md:w-[200px] py-2.5 px-4 rounded-lg transition-all font-semibold text-sm flex items-center justify-center gap-2 ${
-            isBvnNotSubmitted
+            verificationRequired
               ? "bg-(--bg-secondary) text-(--text-secondary) cursor-not-allowed"
               : "bg-(--color-accent-yellow) hover:bg-(--color-accent-yellow)/90 text-(--color-ink) disabled:opacity-50"
           }`}>
-          {loading.pin ? (<><Loader2 className="w-4 h-4 animate-spin" />Updating...</>) : isBvnNotSubmitted ? "BVN Required" : "Update PIN"}
+          {loading.pin ? (<><Loader2 className="w-4 h-4 animate-spin" />Updating...</>) : verificationRequired ? "Verify First" : "Update PIN"}
         </button>
       </div>
 

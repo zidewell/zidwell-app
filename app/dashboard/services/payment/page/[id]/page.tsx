@@ -306,7 +306,7 @@ const PageDetail = () => {
     "all" | "paid" | "partial" | "unpaid"
   >("all");
 
-  const isVerified = userData?.bvnVerification === "verified";
+  const isVerified = userData?.kycVerified === true;
 
   useEffect(() => {
     if (id) loadPageDetails();
@@ -380,18 +380,20 @@ const PageDetail = () => {
     if (!isVerified) {
       await Swal.fire({
         icon: "warning",
-        title: "BVN Verification Required",
+        title: "Verification Required",
         html: `<div class="text-left">
-          <p class="font-medium">You need to verify your BVN before you can withdraw funds.</p>
+          <p class="font-medium">You need to complete verification before you can withdraw funds.</p>
           <p class="text-sm text-gray-600 mt-2">This is required for security and regulatory compliance.</p>
         </div>`,
         confirmButtonColor: "var(--color-accent-yellow)",
-        confirmButtonText: "Verify BVN Now",
+        confirmButtonText: "Verify Now",
         showCancelButton: true,
         cancelButtonText: "Cancel",
         cancelButtonColor: "#6b7280",
       }).then((result) => {
-        if (result.isConfirmed) openVerificationModal();
+        if (result.isConfirmed) {
+          openVerificationModal(`/dashboard/services/payment/page/${id}`);
+        }
       });
       return;
     }

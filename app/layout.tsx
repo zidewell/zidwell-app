@@ -1,10 +1,6 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import {
-  Space_Grotesk,
-  Be_Vietnam_Pro,
-  Archivo_Narrow,
-} from "next/font/google";
+import { spaceGrotesk, beVietnamPro, archivoNarrow } from "./fonts";
 import "./globals.css";
 import { UserProvider } from "./context/userData";
 import SessionWatcher from "./components/SessionWatcher";
@@ -30,27 +26,6 @@ import { headers } from "next/headers";
 import { ToasterProvider } from "./components/ToasterProvider";
 import { Toaster } from "./components/ui/sonner";
 import IdentityVerificationModal from "./components/IdentityVerificationModal";
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-space-grotesk",
-  display: "swap",
-});
-
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800", "900"],
-  variable: "--font-be-vietnam",
-  display: "swap",
-});
-
-const archivoNarrow = Archivo_Narrow({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-agrandir-narrow",
-  display: "swap",
-});
 
 export const viewport: Viewport = {
   themeColor: [
@@ -241,12 +216,6 @@ export default async function RootLayout({
         )}
 
         <link rel="preconnect" href="https://cdn.zidwell.com" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
 
         <link rel="preload" href="/logo.png" as="image" type="image/png" />
         <link

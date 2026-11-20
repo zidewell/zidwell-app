@@ -9,6 +9,7 @@ import {
   createAuthResponse,
 } from "@/lib/auth-check-api";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getKycAccess } from "@/lib/kyc/access";
 
 export async function GET(req: NextRequest) {
   try {
@@ -56,6 +57,7 @@ export async function GET(req: NextRequest) {
         bank_name,
         bank_account_name,
         bank_account_number,
+        kyc_cohort,
         activation_paid,
         activated_at,
         activation_reference,
@@ -117,6 +119,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const kycAccess = await getKycAccess(user.id);
+
     const userProfile = {
       id: profile.id,
       fullName: profile.full_name,
@@ -149,6 +153,14 @@ export async function GET(req: NextRequest) {
       bank78Verified: profile.bank78_verified ?? false,
       is_business_registered: profile.is_business_registered ?? false,
       purpose: profile.purpose,
+
+      // Server-truth access decision used by sidebar/cards/buttons.
+      kycVerified: kycAccess.verified,
+      kycComplete: kycAccess.complete,
+      kycNextStep: kycAccess.next,
+      kycCohort: profile.kyc_cohort ?? null,
+      reverificationRequired:
+        !kycAccess.verified && profile.kyc_cohort === "existing",
 
       // ─── Bank ───
       bankName: profile.bank_name,

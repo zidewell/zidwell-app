@@ -414,7 +414,7 @@ export function CreateStoreForm() {
   const slugManuallyEditedRef = useRef(false);
 
   const totalSteps = 4;
-  const isVerified = userData?.bvnVerification === "verified";
+  const isVerified = userData?.kycVerified === true;
 
   // ─── PROMO STATE ───
   const [promoCode, setPromoCode] = useState("");
@@ -2164,7 +2164,7 @@ export function CreateStoreForm() {
                 <div className="rounded-[1.5rem] border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-5 flex items-start sm:items-center gap-3">
                   <CheckCircle2 className="size-5 text-green-500 shrink-0 mt-0.5 sm:mt-0" />
                   <p className="text-sm font-bold text-green-700 dark:text-green-400">
-                    BVN verified. You're ready to activate.
+                    Identity verified. You're ready to activate.
                   </p>
                 </div>
               ) : (
@@ -2179,7 +2179,9 @@ export function CreateStoreForm() {
                       withdrawals.
                     </p>
                     <button
-                      onClick={openVerificationModal}
+                      onClick={() =>
+                        openVerificationModal("/dashboard/services/payment")
+                      }
                       className="mt-2 text-xs font-bold text-yellow-600 dark:text-yellow-400 hover:underline"
                     >
                       Verify Now →

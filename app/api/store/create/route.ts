@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { isAuthenticated } from "@/lib/auth-check-api";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { STORE_ACTIVATION_CONFIG } from "@/lib/store-activation";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -40,12 +41,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // Check BVN verification
-    if (dbUser.bvn_verification !== "verified") {
-      return NextResponse.json(
-        { error: "BVN verification is required before activation" },
-        { status: 403 }
-      );
+    // Check full KYC verification
+    const access = await getKycAccess(user.id);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
 
     // Check if PIN is locked

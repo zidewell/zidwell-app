@@ -5,8 +5,9 @@ import { Button } from "@/app/components/ui/button";
 import { useUserContextData } from "@/app/context/userData";
 import { useVerificationModal } from "@/app/context/verificationModalContext";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { getSafeVerificationRedirect } from "@/lib/kyc/routes";
 
 interface VerificationBadgeProps {
   className?: string;
@@ -18,8 +19,8 @@ interface VerificationBadgeProps {
 type StepState = "done" | "todo" | "locked" | "skipped" | "review";
 
 type KycStatusResponse = {
-  steps: Record<"profile" | "identity" | "pin" | "business" | "account", StepState>;
-  next: "profile" | "identity" | "pin" | "business" | "account" | null;
+  steps: Record<string, StepState>;
+  next: string | null;
   blocked: "region" | null;
   complete: boolean;
 };
@@ -68,6 +69,7 @@ const VerificationBadge = ({
   onDismiss,
 }: VerificationBadgeProps) => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { userData } = useUserContextData();
   const { openVerificationModal, isOpen } = useVerificationModal();
   const [dismissed, setDismissed] = useState(false);
@@ -100,12 +102,14 @@ const VerificationBadge = ({
   // Fall back to the cached profile while the status request is in flight.
   const identityDone = status
     ? status.steps?.identity === "done"
-    : userData?.identityVerified === true || userData?.bvnVerification === "verified";
+    : userData?.identityVerified === true;
   const isReview = status
     ? status.steps?.identity === "review"
     : userData?.bvnVerification === "pending";
-  const complete = status ? status.complete : userData?.verificationCompleted === true;
-  const next = status ? status.next : identityDone ? null : "identity";
+  const complete = status ? status.complete : userData?.kycVerified === true;
+  const next = status
+    ? status.next
+    : userData?.kycNextStep ?? (identityDone ? null : "identity");
   const blocked = status?.blocked ?? null;
 
   const noUser = !status && !userData;
@@ -137,11 +141,17 @@ const VerificationBadge = ({
 
   const handleVerify = () => {
     // The first step opens the explainer modal; later steps resume the flow.
+    const redirectTo = getSafeVerificationRedirect(searchParams.get("redirect"));
+
     if (!identityDone && !isReview) {
-      if (!isOpen) openVerificationModal();
+      if (!isOpen) openVerificationModal(redirectTo);
       return;
     }
-    router.push("/verification");
+    router.push(
+      redirectTo
+        ? `/verification?redirect=${encodeURIComponent(redirectTo)}`
+        : "/verification",
+    );
   };
 
   const handleDismiss = () => {

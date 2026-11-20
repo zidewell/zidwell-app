@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { isAuthenticated } from "@/lib/auth-check-api";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -43,6 +44,11 @@ export async function POST(req: NextRequest) {
         { error: "Unauthorized access" },
         { status: 403 },
       );
+    }
+
+    const access = await getKycAccess(userId);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
 
     // Fetch user data with usage counts

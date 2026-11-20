@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth-check-api";
 import { transporter } from "@/lib/node-mailer";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 import {
   emailShell,
   ui,
@@ -140,14 +141,11 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
-    if (userData.bvn_verification === "not_submitted") {
-      const response = NextResponse.json(
-        {
-          error:
-            "Complete your BVN verification before resetting your transaction PIN.",
-        },
-        { status: 400 },
-      );
+    const access = await getKycAccess(user.id);
+    if (!access.verified) {
+      const response = NextResponse.json(kycAccessErrorBody(access), {
+        status: 403,
+      });
       if (newTokens) return createAuthResponse(await response.json(), newTokens);
       return response;
     }

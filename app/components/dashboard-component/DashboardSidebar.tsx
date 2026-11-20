@@ -36,6 +36,7 @@ import Image from "next/image";
 import { useUserContextData } from "@/app/context/userData";
 import { ProtectedLink } from "../ProtectedLink";
 import { useTheme } from "../ThemeProvider";
+import { isKycRequiredRoute } from "@/lib/kyc/routes";
 
 const formatNumber = (value: number) => {
   return new Intl.NumberFormat("en-US", {
@@ -67,6 +68,7 @@ const ALL_NAV_HREFS = [
   "/dashboard/services/tax-filing",
   "/dashboard/services/buy-airtime",
   "/dashboard/services/buy-data",
+  "/dashboard/services/buy-power",
   "/dashboard/services/buy-cable-tv",
   "/blog",
   "/dashboard/profile",
@@ -215,17 +217,7 @@ const DashboardSidebar = ({ open, onClose }: DashboardSidebarProps) => {
     comingSoon?: boolean;
     isNew?: boolean;
   }) => {
-    const protectedLinks = [
-      "/dashboard/fund-account",
-      "/dashboard/fund-account/transfer-page",
-      "/dashboard/services/buy-airtime",
-      "/dashboard/services/buy-data",
-      "/dashboard/services/buy-power",
-      "/dashboard/services/buy-cable-tv",
-      "/dashboard/services/create-invoice",
-    ];
-
-    const shouldProtect = isProtected || protectedLinks.includes(item.href);
+    const shouldProtect = isProtected || isKycRequiredRoute(item.href);
 
     const baseClass = `
       group relative flex items-center gap-3 rounded-xl text-sm font-medium

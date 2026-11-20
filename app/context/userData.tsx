@@ -40,6 +40,11 @@ export interface SupabaseUser {
   subscription_expires_at?: string | null;
   identityVerified?: boolean;
   verificationCompleted?: boolean;
+  kycVerified?: boolean;
+  kycComplete?: boolean;
+  kycNextStep?: string | null;
+  kycCohort?: "new" | "existing" | string | null;
+  reverificationRequired?: boolean;
   bank78Verified?: boolean;
   is_business_registered?: boolean;
   purpose?: string;

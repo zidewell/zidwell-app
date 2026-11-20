@@ -3,14 +3,18 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { pushMock, openModalMock, userState } = vi.hoisted(() => ({
+const { pushMock, openModalMock, userState, searchParamsState } = vi.hoisted(() => ({
   pushMock: vi.fn(),
   openModalMock: vi.fn(),
   userState: { userData: null as any },
+  searchParamsState: { redirect: null as string | null },
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useSearchParams: () => ({
+    get: (key: string) => (key === "redirect" ? searchParamsState.redirect : null),
+  }),
 }));
 vi.mock("@/app/context/userData", () => ({
   useUserContextData: () => ({ userData: userState.userData }),
@@ -24,7 +28,10 @@ import VerificationBadge from "@/app/components/VerificationBadge";
 function makeStatus(over: Record<string, any> = {}) {
   return {
     steps: {
-      profile: "done",
+      profile_region: "done",
+      profile_purpose: "done",
+      profile_business: "skipped",
+      profile_preferences: "done",
       identity: "todo",
       pin: "locked",
       business: "skipped",
@@ -50,6 +57,7 @@ beforeEach(() => {
   pushMock.mockReset();
   openModalMock.mockReset();
   userState.userData = null;
+  searchParamsState.redirect = null;
 });
 
 describe("VerificationBadge", () => {
@@ -139,6 +147,19 @@ describe("VerificationBadge", () => {
     expect(openModalMock).not.toHaveBeenCalled();
   });
 
+  it("preserves a safe redirect param when opening the verification flow", async () => {
+    const user = userEvent.setup();
+    searchParamsState.redirect = "/dashboard/transactions?page=2";
+    mockStatus(makeStatus({ steps: { identity: "done", pin: "todo" }, next: "pin" }));
+
+    render(<VerificationBadge />);
+    await user.click(await screen.findByRole("button", { name: /set pin/i }));
+
+    expect(pushMock).toHaveBeenCalledWith(
+      "/verification?redirect=%2Fdashboard%2Ftransactions%3Fpage%3D2",
+    );
+  });
+
   it("shows a review notice without an action", async () => {
     mockStatus(makeStatus({ steps: { identity: "review", pin: "locked" }, next: "identity" }));
 
@@ -177,7 +198,12 @@ describe("VerificationBadge", () => {
 
   it("hides when the fetch fails and the cached profile says verification is done", async () => {
     mockStatus(null, false);
-    userState.userData = { bvnVerification: "verified", identityVerified: true, verificationCompleted: true };
+    userState.userData = {
+      bvnVerification: "verified",
+      identityVerified: true,
+      verificationCompleted: true,
+      kycVerified: true,
+    };
 
     const { container } = render(<VerificationBadge />);
 

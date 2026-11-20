@@ -135,7 +135,7 @@ function NewProfilePage() {
               allTimeBalance={lifetimeBalance || 0}
               currentBalance={balance || 0}
               totalTransactions={totalTransactions || 0}
-              activated={!!userData?.bvnVerification}
+              activated={userData?.kycVerified === true}
               onActivate={handleWalletActivate}
             />
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNombaToken } from "@/lib/nomba";
+import { requireVerifiedKyc } from "@/lib/api/require-kyc";
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,6 +13,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const kycCheck = await requireVerifiedKyc(req, userId);
+    if (kycCheck.error) return kycCheck.error;
 
     const token = await getNombaToken();
     if (!token) {

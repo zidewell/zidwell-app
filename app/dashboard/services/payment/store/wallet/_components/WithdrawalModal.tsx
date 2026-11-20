@@ -151,7 +151,7 @@ export function WithdrawalModal({
           {/* Content */}
           <div className="px-6 py-6">
             {!isVerified ? (
-              /* ─── BVN Required ─── */
+              /* ─── Verification Required ─── */
               <div className="text-center py-6">
                 <div className="flex items-center justify-center mb-4">
                   <div className="flex h-16 w-16 items-center justify-center rounded-full bg-red-500/10">
@@ -159,17 +159,17 @@ export function WithdrawalModal({
                   </div>
                 </div>
                 <h3 className="text-lg font-semibold text-(--text-primary) mb-2">
-                  BVN Verification Required
+                  Verification Required
                 </h3>
                 <p className="text-sm text-(--text-secondary) mb-6">
-                  You need to verify your BVN before you can withdraw funds.
+                  You need to complete verification before you can withdraw funds.
                 </p>
                 <button
                   onClick={onVerify}
                   className="w-full bg-yellow-500 text-black hover:bg-yellow-600 font-medium rounded-xl px-6 py-3 transition-colors flex items-center justify-center gap-2"
                 >
                   <Shield className="h-4 w-4" />
-                  Verify BVN Now
+                  Verify Now
                 </button>
               </div>
             ) : step === "input" ? (

@@ -54,20 +54,20 @@ export default function BalanceCard() {
 
   // Protected navigation handlers
   const handleAddMoney = () => {
-    const isVerified = userData?.bvnVerification === "verified";
+    const isVerified = userData?.kycVerified === true;
 
     if (!isVerified) {
-      openVerificationModal();
+      openVerificationModal("/dashboard/fund-account");
     } else {
       router.push("/dashboard/fund-account");
     }
   };
 
   const handleTransferCash = () => {
-    const isVerified = userData?.bvnVerification === "verified";
+    const isVerified = userData?.kycVerified === true;
 
     if (!isVerified) {
-      openVerificationModal();
+      openVerificationModal("/dashboard/fund-account/transfer-page");
     } else {
       router.push("/dashboard/fund-account/transfer-page");
     }
@@ -81,12 +81,12 @@ export default function BalanceCard() {
   }, []);
 
   // Check if user is verified
-  const isVerified = userData?.bvnVerification === "verified";
+  const isVerified = userData?.kycVerified === true;
 
   return (
     <Card
       className={`shadow-sm ${
-        userData?.bvnVerification === "pending" ? "pointer-events-none" : ""
+        !isVerified ? "pointer-events-none" : ""
       }`}
     >
       <CardContent className="p-8">

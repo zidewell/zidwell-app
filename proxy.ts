@@ -9,9 +9,10 @@ import {
   getSupabaseAdmin,
   getUserWithDetails,
   hasSufficientTier,
-  isBvnVerified,
   type UserDetails,
 } from "@/lib/supabase-admin";
+import { getKycAccess } from "@/lib/kyc/access";
+import { isKycRequiredRoute } from "@/lib/kyc/routes";
 
 export const TIER_HIERARCHY = [
   "free",
@@ -67,15 +68,6 @@ const premiumRoutes: { path: string; requiredTier: SubscriptionTier }[] = [
   { path: "/dashboard/custom-structure", requiredTier: "console" },
   { path: "/dashboard/account-manager", requiredTier: "console" },
 ];
-
-const bvnRequiredRoutes = new Set([
-  "/dashboard/fund-account",
-  "/dashboard/fund-account/transfer-page",
-  "/dashboard/services/buy-airtime",
-  "/dashboard/services/buy-data",
-  "/dashboard/services/buy-power",
-  "/dashboard/services/buy-cable-tv",
-]);
 
 const storeProtectedRoutes = new Set([
   "/dashboard/services/payment/create",
@@ -550,20 +542,33 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // ── BVN check ──
-  if (bvnRequiredRoutes.has(currentPath) && !isBvnVerified(userDetails)) {
-    const res = NextResponse.redirect(
-      new URL(
-        `/dashboard?verify=bvn&redirect=${encodeURIComponent(currentPath)}`,
-        req.url,
-      ),
-    );
-    res.cookies.set(
-      "verification_message",
-      "Please verify your BVN to access this feature",
-      { httpOnly: true, maxAge: 5, path: "/", sameSite: "lax" },
-    );
-    return res;
+  // ── KYC verification check ──
+  // Legacy bvn_verification is not enough: existing users must finish the new
+  // profile + identity re-verification flow before verified-only pages open.
+  if (isKycRequiredRoute(currentPath)) {
+    const access = await getKycAccess(user.id);
+    if (!access.verified) {
+      // Preserve the full destination (path + query) so a direct URL returns
+      // the user exactly where they were trying to go after verifying.
+      const originalPath = `${currentPath}${req.nextUrl.search}`;
+      const verificationUrl = new URL("/verification", req.url);
+      verificationUrl.searchParams.set("redirect", originalPath);
+      const res = NextResponse.redirect(verificationUrl);
+      if (validation.newTokens) {
+        setAuthCookies(
+          res,
+          validation.newTokens.access,
+          validation.newTokens.refresh,
+        );
+      }
+      res.cookies.set("verification_message", access.message, {
+        httpOnly: true,
+        maxAge: 5,
+        path: "/",
+        sameSite: "lax",
+      });
+      return res;
+    }
   }
 
   // ── Tier check ──

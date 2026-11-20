@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth-check-api";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { evaluateCooldown, PIN_CHANGE_COOLDOWN_MS } from "@/lib/pin-cooldown";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -27,6 +28,15 @@ export async function POST(req: NextRequest) {
       { error: "Please login to reset your transaction PIN", logout: true },
       { status: 401 },
     );
+    if (newTokens) return createAuthResponse(await response.json(), newTokens);
+    return response;
+  }
+
+  const access = await getKycAccess(user.id);
+  if (!access.verified) {
+    const response = NextResponse.json(kycAccessErrorBody(access), {
+      status: 403,
+    });
     if (newTokens) return createAuthResponse(await response.json(), newTokens);
     return response;
   }

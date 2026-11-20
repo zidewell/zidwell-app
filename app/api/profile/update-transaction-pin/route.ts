@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
 import { evaluateCooldown, PIN_CHANGE_COOLDOWN_MS } from "@/lib/pin-cooldown";
+import { isAuthenticated } from "@/lib/auth-check-api";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -11,6 +13,11 @@ const supabase = createClient(
 
 export async function POST(req: NextRequest) {
   try {
+    const authenticatedUser = await isAuthenticated(req);
+    if (!authenticatedUser) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { userId, currentPin, newPin } = await req.json();
 
     if (!userId || !currentPin || !newPin) {
@@ -18,6 +25,10 @@ export async function POST(req: NextRequest) {
         { error: "Missing required fields" },
         { status: 400 },
       );
+    }
+
+    if (userId !== authenticatedUser.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     if (!/^\d{4}$/.test(newPin)) {
@@ -48,15 +59,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // ─── BVN requirement ────────────────────────────────────
-    if (
-      user.bvn_verification === "not_submitted" ||
-      user.bvn_verification !== "verified"
-    ) {
-      return NextResponse.json(
-        { error: "BVN verification required to change PIN" },
-        { status: 403 },
-      );
+    // ─── KYC requirement ────────────────────────────────────
+    const access = await getKycAccess(userId);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
 
     // ─── Cooldown check ─────────────────────────────────────

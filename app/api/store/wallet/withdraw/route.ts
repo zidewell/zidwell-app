@@ -6,6 +6,7 @@ import {
   isAuthenticatedWithRefresh,
   createAuthResponse,
 } from "@/lib/auth-check-api";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -46,25 +47,10 @@ export async function POST(request: Request) {
       return response;
     }
 
-    // ─── 3. BVN verification ───
-    const { data: dbUser, error: userError } = await supabase
-      .from("users")
-      .select("bvn_verification")
-      .eq("id", user.id)
-      .single();
-
-    if (userError || !dbUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    if (dbUser.bvn_verification !== "verified") {
-      return NextResponse.json(
-        {
-          error: "BVN verification required to withdraw funds",
-          requiresBvnVerification: true,
-        },
-        { status: 403 }
-      );
+    // ─── 3. KYC verification ───
+    const access = await getKycAccess(user.id);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
 
     // ─── 4. Call wallet-withdrawal RPC ───

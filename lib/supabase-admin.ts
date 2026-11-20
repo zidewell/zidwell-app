@@ -69,6 +69,7 @@ export interface UserDetails {
   bank78_verified: boolean | null;
   is_business_registered: boolean | null;
   purpose: string | null;
+  kyc_cohort: "new" | "existing" | string | null;
 
   bank_name: string | null;
   bank_account_name: string | null;
@@ -93,7 +94,7 @@ const USER_COLUMNS = `id, full_name, email, phone, wallet_balance, zidcoin_balan
   current_login_session, subscription_tier, subscription_expires_at, is_blocked, blocked_at,
   block_reason, transaction_pin, pin_set, current_session_id, current_session_ip,
   current_session_device, current_session_expires_at, identity_verified, verification_completed,
-  bank78_verified, is_business_registered, purpose, bank_name, bank_account_name,
+  bank78_verified, is_business_registered, purpose, kyc_cohort, bank_name, bank_account_name,
   bank_account_number, wallet_id, activation_paid, activated_at, activation_reference,
   account_tier, custom_outflow_percent, custom_outflow_min, custom_fee_note`;
 
@@ -172,6 +173,7 @@ export async function getUserWithDetails(
     bank78_verified: user.bank78_verified,
     is_business_registered: user.is_business_registered,
     purpose: user.purpose,
+    kyc_cohort: user.kyc_cohort,
 
     bank_name: user.bank_name,
     bank_account_name: user.bank_account_name,

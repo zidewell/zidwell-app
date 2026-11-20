@@ -1,6 +1,7 @@
 // app/api/buy-electricity/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireVerifiedKyc } from "@/lib/api/require-kyc";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,
@@ -34,6 +35,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const kycCheck = await requireVerifiedKyc(req, userId);
+    if (kycCheck.error) return kycCheck.error;
 
     if (!pin || !/^\d{4,6}$/.test(String(pin))) {
       return NextResponse.json(

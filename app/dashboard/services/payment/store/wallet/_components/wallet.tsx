@@ -36,7 +36,7 @@ export function StoreWallet() {
   const [wallet, setWallet] = useState<WalletResponse | null>(null);
   const [walletLoading, setWalletLoading] = useState(true);
 
-  const isVerified = userData?.bvnVerification === "verified";
+  const isVerified = userData?.kycVerified === true;
   const router = useRouter();
 
   // ─── FETCH WALLET ───
@@ -95,7 +95,7 @@ export function StoreWallet() {
   // ─── OPEN MODAL ───
   const handleOpenWithdraw = () => {
     if (!isVerified) {
-      openVerificationModal();
+      openVerificationModal("/dashboard/services/payment/store/wallet");
       return;
     }
     if (!canWithdraw) {
@@ -243,10 +243,10 @@ export function StoreWallet() {
                 </div>
                 <div>
                   <p className="text-sm font-medium text-yellow-400">
-                    BVN Verification Required
+                    Verification Required
                   </p>
                   <p className="text-xs text-yellow-400/70 mt-1">
-                    Verify your BVN to enable withdrawals
+                    Complete verification to enable withdrawals
                   </p>
                   <button
                     onClick={() => openVerificationModal()}

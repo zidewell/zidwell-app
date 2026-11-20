@@ -25,7 +25,8 @@ export const ProtectedLink = ({
   const { userData } = useUserContextData();
   const { openVerificationModal } = useVerificationModal();
 
-  const isVerified = userData?.bvnVerification === "verified";
+  // Server-computed in /api/user/me. Legacy bvnVerification is not enough.
+  const isVerified = userData?.kycVerified === true;
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -35,7 +36,7 @@ export const ProtectedLink = ({
     }
 
     if (!isVerified) {
-      openVerificationModal();
+      openVerificationModal(href);
     } else {
       router.push(href);
     }
@@ -46,6 +47,7 @@ export const ProtectedLink = ({
       href={isVerified ? href : "#"}
       onClick={handleClick}
       className={className}
+      aria-disabled={!isVerified}
     >
       {Icon && <Icon className="w-5 h-5" />}
       {children}
@@ -53,32 +55,36 @@ export const ProtectedLink = ({
   );
 };
 
-export const ProtectedButton = ({ 
-  onClick,
-  children, 
-  className = "",
-  icon: Icon 
-}: { 
+interface ProtectedButtonProps {
   onClick?: () => void;
-  children: ReactNode; 
+  children: ReactNode;
   className?: string;
   icon?: any;
-}) => {
+  redirectTo?: string;
+}
+
+export const ProtectedButton = ({
+  onClick,
+  children,
+  className = "",
+  icon: Icon,
+  redirectTo,
+}: ProtectedButtonProps) => {
   const { userData } = useUserContextData();
   const { openVerificationModal } = useVerificationModal();
 
-  const isVerified = userData?.bvnVerification === "verified";
+  const isVerified = userData?.kycVerified === true;
 
   const handleClick = () => {
     if (!isVerified) {
-      openVerificationModal();
+      openVerificationModal(redirectTo);
     } else if (onClick) {
       onClick();
     }
   };
 
   return (
-    <button onClick={handleClick} className={className}>
+    <button onClick={handleClick} className={className} aria-disabled={!isVerified}>
       {Icon && <Icon className="w-5 h-5" />}
       {children}
     </button>

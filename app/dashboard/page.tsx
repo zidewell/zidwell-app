@@ -44,16 +44,39 @@ function DashboardPage() {
 
   const [showVerifiedToast, setShowVerifiedToast] = useState(false);
   const [activationChecking, setActivationChecking] = useState(false);
+  const [activationState, setActivationState] = useState({
+    required: false,
+    paid: false,
+  });
 
   const searchParams = useSearchParams();
 
+  const refreshActivationState = async () => {
+    try {
+      const res = await fetch("/api/verify/status", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+
+      const status = await res.json();
+      setActivationState({
+        required: status?.activationRequired === true,
+        paid: status?.activationPaid === true,
+      });
+    } catch (error) {
+      console.error("Failed to refresh activation status:", error);
+    }
+  };
+
   // ═══════════════════════════════════════════════════════════
-  // Refresh profile on mount — ensures the dashboard always
-  // has the freshest server state (bank account, activation, etc.)
+  // Refresh profile + activation state on mount — ensures the
+  // dashboard always has the freshest server state.
   // ═══════════════════════════════════════════════════════════
   useEffect(() => {
     if (userData?.id) {
       refreshUserProfile();
+      refreshActivationState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // once on mount
@@ -152,19 +175,20 @@ function DashboardPage() {
     setActivationChecking(true);
 
     try {
-      const res = await fetch("/api/activate", {
+      const res = await fetch("/api/activate-account", {
         method: "POST",
         credentials: "include",
       });
       const data = await res.json();
 
       if (data?.activation?.activated) {
-        // Refresh context then reload
+        await refreshActivationState();
         await refreshUserProfile();
         window.location.reload();
       } else {
         alert(
           data?.activation?.reason ||
+            data?.error ||
             "Not enough funds yet. Fund ₦2,000 or more to activate your account.",
         );
       }
@@ -281,7 +305,7 @@ function DashboardPage() {
           <div className="max-w-7xl mx-auto space-y-6 md:space-y-8">
             <BVNVerificationBadge />
 
-            {userData?.bank78Verified && !userData?.activationPaid && (
+            {activationState.required && !activationState.paid && (
               <div className="rounded-2xl bg-(--color-accent-yellow)/10 border border-(--color-accent-yellow)/30 p-5 space-y-4">
                 <div className="flex items-start gap-3">
                   <Sparkles className="h-5 w-5 text-(--color-accent-yellow) flex-shrink-0 mt-0.5" />
@@ -290,10 +314,8 @@ function DashboardPage() {
                       Activate your account
                     </h3>
                     <p className="text-sm text-(--text-secondary) mt-1 leading-relaxed">
-                      Fund your wallet with <strong>₦2,000 or more</strong>.
-                      We&apos;ll debit <strong>₦1,000</strong> for activation
-                      and leave <strong>₦1,000</strong> in your wallet to get
-                      you started.
+                      Fund your wallet with <strong>₦2,000 or more</strong>.{" "}
+                      <strong>₦1,000 will be deducted; the rest stays in your wallet.</strong>
                     </p>
                   </div>
                 </div>

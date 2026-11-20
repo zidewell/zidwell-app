@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useVerificationModal } from "@/app/context/verificationModalContext";
 import { useUserContextData } from "@/app/context/userData";
+import { isKycRequiredRoute } from "@/lib/kyc/routes";
 
 interface FeatureCardsProps {
   onActionComplete?: () => void;
@@ -248,26 +249,17 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
 
   const features = getFeatures();
 
-  const bvnRequiredServices = [
-    "/dashboard/fund-account",
-    "/dashboard/fund-account/transfer-page",
-    "/dashboard/services/buy-airtime",
-    "/dashboard/services/buy-data",
-    "/dashboard/services/buy-power",
-    "/dashboard/services/buy-cable-tv",
-    "/dashboard/services/create-invoice",
-  ];
+  const isVerified = userData?.kycVerified === true;
 
   const handleFeatureClick = (feature: any) => {
     // Coming soon + placeholder links: do nothing
     if (feature.comingSoon) return;
     if (feature.link === "#") return;
 
-    const isVerified = userData?.bvnVerification === "verified";
-    const requiresBVN = bvnRequiredServices.includes(feature.link);
+    const requiresVerification = isKycRequiredRoute(feature.link);
 
-    if (requiresBVN && !isVerified) {
-      openVerificationModal();
+    if (requiresVerification && !isVerified) {
+      openVerificationModal(feature.link);
       return;
     }
 
@@ -347,8 +339,7 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
         const remaining = getRemainingCount(feature.featureKey);
         const progress = getProgressPercentage(feature.featureKey);
         const Icon = feature.icon;
-        const isVerified = userData?.bvnVerification === "verified";
-        const requiresBVN = bvnRequiredServices.includes(feature.link);
+        const requiresVerification = isKycRequiredRoute(feature.link);
         const hasBookkeepingTrial =
           feature.featureKey === "bookkeeping_access" &&
           usage?.bookkeepingTrial?.isActive;
@@ -356,7 +347,7 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
         // Coming soon items are always "locked" (non-clickable)
         const isLocked =
           comingSoon ||
-          (requiresBVN && !isVerified) ||
+          (requiresVerification && !isVerified) ||
           (!hasAccess && !isUtility && !isPayment && !hasBookkeepingTrial);
 
         // Show the "Soon" badge for coming soon items instead of "New"
@@ -404,17 +395,17 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
                 </span>
               )}
 
-              {requiresBVN && !isVerified && !comingSoon && (
+              {requiresVerification && !isVerified && !comingSoon && (
                 <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-[10px] font-semibold">
                   <Lock className="w-2.5 h-2.5" />
-                  BVN
+                  Verify
                 </span>
               )}
               {!hasAccess &&
                 !isUtility &&
                 !isPayment &&
                 !hasBookkeepingTrial &&
-                !requiresBVN &&
+                !requiresVerification &&
                 !comingSoon && (
                   <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 text-[10px] font-semibold">
                     <Lock className="w-2.5 h-2.5" />
@@ -489,7 +480,7 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
               !isUtility &&
               !isPayment &&
               !hasBookkeepingTrial &&
-              !requiresBVN &&
+              !requiresVerification &&
               !comingSoon && (
                 <div className="flex items-center gap-1 mt-auto pt-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
                   <Zap className="w-3 h-3" />
@@ -505,11 +496,11 @@ const FeatureCards = ({ onActionComplete, usage }: FeatureCardsProps) => {
               </div>
             )}
 
-            {/* BVN required hint */}
-            {requiresBVN && !isVerified && !comingSoon && (
+            {/* Verification required hint */}
+            {requiresVerification && !isVerified && !comingSoon && (
               <div className="flex items-center gap-1 mt-auto pt-1 text-[10px] font-semibold text-red-500 dark:text-red-400">
                 <Lock className="w-3 h-3" />
-                Verify BVN to unlock
+                Verify to unlock
               </div>
             )}
 

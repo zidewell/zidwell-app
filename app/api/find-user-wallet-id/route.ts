@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { isAuthenticatedWithRefresh, createAuthResponse } from "@/lib/auth-check-api";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -16,6 +17,13 @@ export async function POST(req: NextRequest) {
       { error: "Please login to access transactions", logout: true },
       { status: 401 }
     );
+    if (newTokens) return createAuthResponse(await response.json(), newTokens);
+    return response;
+  }
+
+  const access = await getKycAccess(user.id);
+  if (!access.verified) {
+    const response = NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     if (newTokens) return createAuthResponse(await response.json(), newTokens);
     return response;
   }

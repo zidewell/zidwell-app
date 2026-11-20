@@ -15,14 +15,18 @@ import { useUserContextData } from "@/app/context/userData";
 
 const IdentityVerificationModal = () => {
   const router = useRouter();
-  const { isOpen, closeVerificationModal } = useVerificationModal();
+  const { isOpen, redirectTo, closeVerificationModal } = useVerificationModal();
   const { userData } = useUserContextData();
 
   const isBusiness = userData?.purpose === "business";
+  const isReverification = userData?.reverificationRequired === true;
 
   const handleStart = () => {
+    const target = redirectTo
+      ? `/verification?redirect=${encodeURIComponent(redirectTo)}`
+      : "/verification";
     closeVerificationModal();
-    router.push("/verification");
+    router.push(target);
   };
 
   return (
@@ -34,10 +38,12 @@ const IdentityVerificationModal = () => {
           </div>
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-(--color-ink)">
-              Verify your identity
+              {isReverification ? "Re-verify your identity" : "Verify your identity"}
             </DialogTitle>
             <DialogDescription className="text-(--color-ink)/80 text-sm">
-              Quick verification to unlock all Zidwell features.
+              {isReverification
+                ? "We're upgrading account security. Your balance and history stay exactly as they are."
+                : "Quick verification to unlock all Zidwell features."}
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -50,7 +56,7 @@ const IdentityVerificationModal = () => {
             <ul className="space-y-2.5">
               {[
                 "A valid government ID (BVN, NIN, Passport, or Driver's License)",
-                "A 4-digit transaction PIN",
+                isReverification ? null : "A 4-digit transaction PIN",
                 isBusiness ? "Your CAC number (if registered)" : null,
               ]
                 .filter(Boolean)

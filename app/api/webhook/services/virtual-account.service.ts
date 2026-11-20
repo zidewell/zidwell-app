@@ -286,6 +286,43 @@ export async function processVirtualAccountDeposit(
     .update({ status: "success", updated_at: new Date().toISOString() })
     .eq("id", newTx.id);
 
+  // ─── ACTIVATION HOOK (new business users only) ───
+  try {
+    const { data: actU } = await supabase
+      .from("users")
+      .select("purpose, is_business_registered, kyc_cohort, activation_paid")
+      .eq("id", userId)
+      .single();
+
+    const { data: actBiz } = await supabase
+      .from("businesses")
+      .select("cac_verified")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    const { activationRequired, processActivation } = await import("@/lib/activation");
+    if (activationRequired(actU, actBiz)) {
+      const act = await processActivation({
+        userId,
+        depositAmount: transactionAmount,
+        depositTxId: newTx.id,
+        nombaTxId: nombaTransactionId,
+        inflowReference: nombaTransactionId,
+        inflowChannel: "virtual_account",
+        inflowSender: {
+          name: senderName,
+          bank: customer.bankName || null,
+          account_number: customer.accountNumber || null,
+        },
+      });
+      console.log(`[activation] user=${userId}`, act);
+    }
+  } catch (actErr: any) {
+    // Non-fatal — the deposit already succeeded. The dashboard's
+    // "Check activation" button retries via /api/activate-account.
+    console.error("[activation] non-fatal hook error:", actErr?.message);
+  }
+
   // ─── EMAIL ───
   const { data: userExists, error: userError } = await supabase
     .from("users")

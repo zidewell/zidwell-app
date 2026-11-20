@@ -1,6 +1,11 @@
 // app/api/p2p-transfer/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { isAuthenticatedWithRefresh } from "@/lib/auth-check-api";
+import {
+  getKycAccess,
+  kycAccessErrorBody,
+} from "@/lib/kyc/access";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,
@@ -79,6 +84,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const { user } = await isAuthenticatedWithRefresh(req);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       sender_id,
@@ -99,6 +109,10 @@ export async function POST(req: NextRequest) {
         { error: "sender_id, receiver_email, and amount are required" },
         { status: 400 },
       );
+    }
+
+    if (sender_id !== user.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     if (!pin || !/^\d{4,6}$/.test(String(pin))) {
@@ -135,6 +149,26 @@ export async function POST(req: NextRequest) {
           walletFrozen: true,
         },
         { status: 403 },
+      );
+    }
+
+    // ─── KYC + new-business activation gates ───
+    const access = await getKycAccess(sender_id);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
+    }
+
+    if (access.activationRequired && !access.activationPaid) {
+      return NextResponse.json(
+        {
+          error:
+            "Activate your business account first. Deposit ₦2,000 or more to your virtual account — ₦1,000 is deducted as a one-time activation fee.",
+          code: "ACTIVATION_REQUIRED",
+          activationRequired: true,
+          activationFee: access.activationFee,
+          activationMinDeposit: access.activationMinDeposit,
+        },
+        { status: 409 },
       );
     }
 

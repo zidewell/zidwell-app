@@ -20,6 +20,10 @@ import {
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
+import ProfileVerificationFlow, {
+  PROFILE_STEPS,
+  type ProfileStep,
+} from "@/app/verification/_components/ProfileVerificationFlow";
 import SelfieCapture from "@/app/verification/_components/SelfieCapture";
 import { useUserContextData } from "@/app/context/userData";
 import Swal from "sweetalert2";
@@ -27,10 +31,20 @@ import { cn } from "@/lib/utils";
 import { api, ApiError, fetchKycStatus } from "@/lib/kyc/api-client"; 
 import { compressSelfie } from "@/lib/image-compress";
 import type { KycStatus } from "@/lib/kyc/status";
+import { getSafeVerificationRedirect } from "@/lib/kyc/routes";
 
 // The SERVER decides which step is next (GET /api/verify/status).
 // This component only renders it and never infers progress from client state.
-type Step = "loading" | 1 | 2 | 3 | "provisioning" | "success" | "review" | "region";
+type Step =
+  | "loading"
+  | ProfileStep
+  | 1
+  | 2
+  | 3
+  | "provisioning"
+  | "success"
+  | "review"
+  | "region";
 
 interface AccountDetails {
   accountNumber: string;
@@ -42,9 +56,14 @@ interface AccountDetails {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const IdentityVerificationFlow = () => {
+const IdentityVerificationFlow = ({
+  redirectTo,
+}: {
+  redirectTo?: string | null;
+} = {}) => {
   const router = useRouter();
   const { userData, setUserData } = useUserContextData();
+  const exitHref = getSafeVerificationRedirect(redirectTo) ?? "/dashboard";
 
   const [step, setStep] = useState<Step>("loading");
   const [kyc, setKyc] = useState<KycStatus | null>(null);
@@ -52,6 +71,7 @@ const IdentityVerificationFlow = () => {
   type PlanKey = "identity" | "pin" | "business";
   const [plan, setPlan] = useState<PlanKey[] | null>(null);
   const legacyRef = useRef(false); // existing customer: verify only, no PIN / account creation
+  const accountHydrationRef = useRef(false); // avoid re-fetching account details on every status refresh
   const totalSteps = plan?.length || 2;
   const stepKey: Record<number, PlanKey> = { 1: "identity", 2: "pin", 3: "business" };
 
@@ -80,12 +100,76 @@ const IdentityVerificationFlow = () => {
   // Provisioning / success
   const [account, setAccount] = useState<AccountDetails | null>(null);
   const [copied, setCopied] = useState(false);
+  const [activationChecking, setActivationChecking] = useState(false);
 
   // Network / retry
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [retryAction, setRetryAction] = useState<(() => void) | null>(null);
 
-  // ─── Server-driven navigation ───
+  const refreshProfile = async () => {
+    try {
+      const res = await fetch("/api/user/me", {
+        credentials: "include",
+        headers: { "Cache-Control": "no-cache" },
+      });
+      if (res.ok) {
+        const fresh = await res.json();
+        if (fresh?.id) setUserData(fresh);
+      }
+    } catch {
+      /* non-fatal */
+    }
+  };
+
+  // A reload after provisioning lands here with no client-side account state.
+  // Recover it from the profile cache, or from the alreadyProvisioned response.
+  const hydrateAccount = async () => {
+    if (account || legacyRef.current || accountHydrationRef.current) return;
+
+    if (userData?.bankAccountNumber) {
+      setAccount({
+        accountNumber: userData.bankAccountNumber,
+        accountName: userData.bankAccountName || "",
+        bankName: userData.bankName || "",
+        provider: "nomba",
+        accountType:
+          userData.purpose === "business" ? "business" : "personal",
+      });
+      return;
+    }
+
+    accountHydrationRef.current = true;
+    try {
+      const data = await api("/api/verify/provision-account", {
+        method: "POST",
+        body: "{}",
+        timeoutMs: 60_000,
+      });
+      const acc = data?.account;
+      if (!acc?.accountNumber) {
+        throw new ApiError(
+          0,
+          "MISSING_ACCOUNT",
+          "We couldn't load your account details. Please tap retry.",
+          true,
+        );
+      }
+      setAccount({
+        accountNumber: acc.accountNumber,
+        accountName: acc.accountName || "",
+        bankName: acc.bankName || "",
+        provider: data.provider || "nomba",
+        accountType:
+          data.accountType || (userData?.purpose === "business" ? "business" : "personal"),
+      });
+    } catch (e) {
+      accountHydrationRef.current = false;
+      const err = e as ApiError;
+      setNetworkError(err.message || "We couldn't load your account details.");
+      setRetryAction(() => hydrateAccount);
+    }
+  };
+
   const applyStatus = (s: KycStatus) => {
     setKyc(s);
     if (s.legacy) legacyRef.current = true;
@@ -96,7 +180,9 @@ const IdentityVerificationFlow = () => {
           (k) => s.steps[k] === "todo" || s.steps[k] === "locked",
         ),
     );
-    if (s.complete) {
+    if (s.complete && s.steps.identity === "done") {
+      // Legacy users have no wallet-creation step; show the toast once and
+      // keep them on the page. They leave via "Go now instead".
       if (legacyRef.current) {
         Swal.fire({
           icon: "success",
@@ -106,17 +192,33 @@ const IdentityVerificationFlow = () => {
           showConfirmButton: false,
         });
       }
-      router.replace("/dashboard");
+      // Restore the account card on reload for users who were provisioned here.
+      if (!legacyRef.current) void hydrateAccount();
+      // If we're already on the success card, do nothing — the card stays.
+      if (step === "success") return;
+      // For legacy users (and anyone who lands here without seeing the card),
+      // show a minimal confirmation instead of auto-navigating away.
+      setStep("success");
       return;
     }
     if (s.blocked === "region") return setStep("region");
     if (s.steps.identity === "review") return setStep("review");
+    if (s.next && (PROFILE_STEPS as readonly string[]).includes(s.next)) {
+      return setStep(s.next as ProfileStep);
+    }
     if (s.next === "identity") return setStep(1);
     if (s.next === "pin") return setStep(2);
     if (s.next === "business") return setStep(3);
-    if (s.next === "account") return void runProvisioning();
+    if (s.next === "account") {
+      // Safety net: existing users must never be provisioned again.
+      if (s.legacy) return setStep("success");
+      return void runProvisioning();
+    }
+    // Unknown state — surface an error instead of falsely claiming success.
+    setNetworkError(
+      "We couldn't determine your next verification step. Please refresh and try again.",
+    );
   };
-
   const loadStatus = async () => {
     setNetworkError(null);
     try {
@@ -138,30 +240,13 @@ const IdentityVerificationFlow = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // After success: refresh profile, then go to the dashboard
+  // Refresh the profile after success, but NEVER navigate away.
+  // The user leaves only through an explicit button.
   useEffect(() => {
     if (step !== "success") return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/user/me", {
-          credentials: "include",
-          headers: { "Cache-Control": "no-cache" },
-        });
-        if (res.ok) {
-          const fresh = await res.json();
-          if (fresh?.id && !cancelled) setUserData(fresh);
-        }
-      } catch {
-        /* non-fatal */
-      } finally {
-        if (!cancelled) router.replace("/dashboard");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [step, router, setUserData]);
+    void refreshProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   const retryable = (err: ApiError, again: () => void) => {
     if (err.code === "NETWORK" || err.retryable) {
@@ -315,7 +400,9 @@ const IdentityVerificationFlow = () => {
     try {
       applyStatus(await fetchKycStatus());
     } catch {
-      void runProvisioning();
+      // Existing users already have an account — never provision again.
+      if (legacyRef.current) void loadStatus();
+      else void runProvisioning();
     }
   };
 
@@ -359,6 +446,7 @@ const IdentityVerificationFlow = () => {
       if (err.step === "identity") return setStep(1);
       if (err.step === "pin") return setStep(2);
       if (err.step === "business") return setStep(3);
+      if (err.code === "ACCOUNT_EXISTS") return void loadStatus();
       if (retryable(err, runProvisioning)) return;
       Swal.fire({
         icon: "error",
@@ -389,6 +477,52 @@ const IdentityVerificationFlow = () => {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       /* ignore */
+    }
+  };
+
+  const handleActivationCheck = async () => {
+    if (activationChecking) return;
+    setActivationChecking(true);
+    try {
+      const res = await fetch("/api/activate-account", {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      const status = await fetchKycStatus();
+      setKyc(status);
+
+      if (status.activationPaid || data?.activation?.activated) {
+        await refreshProfile();
+        await Swal.fire({
+          icon: "success",
+          title: "Account activated",
+          text: "Your business account is now active.",
+          timer: 1800,
+          showConfirmButton: false,
+        });
+        return;
+      }
+
+      await Swal.fire({
+        icon: "info",
+        title: "Not yet",
+        text:
+          data?.activation?.reason ||
+          data?.error ||
+          "We haven't seen your deposit yet. If you just paid, wait a minute and try again.",
+        confirmButtonColor: "#FDC020",
+      });
+    } catch {
+      await Swal.fire({
+        icon: "warning",
+        title: "Couldn't check",
+        text: "Please try again in a moment.",
+        confirmButtonColor: "#FDC020",
+      });
+    } finally {
+      setActivationChecking(false);
     }
   };
 
@@ -476,6 +610,15 @@ const IdentityVerificationFlow = () => {
         </div>
       )}
 
+      {/* PROFILE STEPS — each answer saved on its own, then status refetched */}
+      {(PROFILE_STEPS as readonly string[]).includes(step as string) && (
+        <ProfileVerificationFlow
+          step={step as ProfileStep}
+          skipBusiness={kyc?.steps.profile_business === "skipped"}
+          onSaved={() => void loadStatus()}
+        />
+      )}
+
       {/* REGION (BVN is Nigeria-only) */}
       {step === "region" && (
         <div className="text-center space-y-4 py-12">
@@ -487,7 +630,7 @@ const IdentityVerificationFlow = () => {
             Account verification currently needs a Nigerian BVN. Invoicing, bookkeeping and the other
             business tools are available to you now.
           </p>
-          <Button onClick={() => router.push("/dashboard")} className={primaryBtn}>
+          <Button onClick={() => router.push(exitHref)} className={primaryBtn}>
             Go to dashboard
           </Button>
         </div>
@@ -505,7 +648,7 @@ const IdentityVerificationFlow = () => {
             quick look. We&apos;ll email you as soon as it&apos;s done.
           </p>
           <Button
-            onClick={() => router.push("/dashboard")}
+            onClick={() => router.push(exitHref)}
             variant="outline"
             className="w-full h-12 squircle-md text-sm font-medium border-(--border-color) text-(--text-primary) hover:bg-(--bg-secondary) cursor-pointer"
           >
@@ -799,8 +942,81 @@ const IdentityVerificationFlow = () => {
         </div>
       )}
 
-      {/* SUCCESS */}
-      {step === "success" && account && (
+      {/* SUCCESS — NEW BUSINESS USER AWAITING ACTIVATION */}
+      {step === "success" && account && kyc?.activationRequired && !kyc?.activationPaid && (
+        <div className="space-y-8 text-center">
+          <div className="mx-auto h-20 w-20 rounded-full bg-(--color-accent-yellow)/20 flex items-center justify-center">
+            <BadgeCheck className="h-10 w-10 text-(--color-accent-yellow)" strokeWidth={3} />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-4xl font-bold text-(--text-primary)">
+              Almost there — activate your account
+            </h1>
+            <p className="text-lg text-(--text-secondary) max-w-xl mx-auto">
+              Deposit <strong>₦2,000 or more</strong> into the account below.{" "}
+              <strong>₦1,000 will be deducted; the rest stays in your wallet.</strong>
+            </p>
+          </div>
+
+          <div className="squircle-lg bg-(--bg-primary) border border-(--border-color) p-6 sm:p-8 shadow-[var(--shadow-soft)] space-y-5 text-left">
+            <div className="space-y-1">
+              <p className="text-sm text-(--text-secondary) font-medium">Bank Name</p>
+              <p className="text-lg font-semibold text-(--text-primary)">{account.bankName}</p>
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm text-(--text-secondary) font-medium">Account Name</p>
+              <p className="text-lg font-semibold text-(--text-primary)">{account.accountName}</p>
+            </div>
+            <div className="space-y-2">
+              <p className="text-sm text-(--text-secondary) font-medium">Account Number</p>
+              <div className="flex items-center gap-3 flex-wrap">
+                <p className="text-2xl font-bold tracking-widest text-(--text-primary)">
+                  {account.accountNumber}
+                </p>
+                <button
+                  onClick={handleCopy}
+                  className={cn(
+                    "h-10 px-4 squircle-md text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer",
+                    copied
+                      ? "bg-(--color-lemon-green) text-white"
+                      : "bg-(--bg-secondary) text-(--text-primary) border border-(--border-color)",
+                  )}
+                >
+                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <Button
+              onClick={handleActivationCheck}
+              disabled={activationChecking}
+              className={primaryBtn}
+            >
+              {activationChecking ? (
+                <>
+                  <Loader2 className="h-5 w-5 mr-2 animate-spin" />
+                  Checking…
+                </>
+              ) : (
+                "I've made the deposit"
+              )}
+            </Button>
+            <Button
+              onClick={() => router.push(exitHref)}
+              variant="outline"
+              className="w-full h-12 squircle-md text-sm font-medium border-(--border-color) text-(--text-primary) hover:bg-(--bg-secondary) cursor-pointer"
+            >
+              Go to dashboard instead
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* SUCCESS — ACCOUNT READY */}
+      {step === "success" && account && (!kyc?.activationRequired || kyc?.activationPaid) && (
         <div className="space-y-8 text-center">
           <div className="mx-auto h-20 w-20 rounded-full bg-(--color-lemon-green)/20 flex items-center justify-center">
             <Check className="h-10 w-10 text-(--color-lemon-green)" strokeWidth={3} />
@@ -846,21 +1062,49 @@ const IdentityVerificationFlow = () => {
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="flex items-center justify-center gap-2 text-(--text-secondary)">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span className="text-sm">Taking you to your dashboard…</span>
-            </div>
-            <Button
-              onClick={() => router.push("/dashboard")}
-              variant="outline"
-              className="w-full h-12 squircle-md text-sm font-medium border-(--border-color) text-(--text-primary) hover:bg-(--bg-secondary) cursor-pointer"
-            >
-              Go now instead
-            </Button>
-          </div>
+          <Button
+            onClick={() => router.push(exitHref)}
+            className={primaryBtn}
+          >
+            Go to dashboard
+          </Button>
         </div>
       )}
+
+      {/* SUCCESS — LEGACY USER / NO NEW ACCOUNT. Never show this unless the
+          server confirms identity is actually verified. */}
+      {step === "success" && !account && kyc?.complete && kyc.steps.identity === "done" && (
+        <div className="text-center space-y-6 py-12">
+          <div className="mx-auto h-20 w-20 rounded-full bg-(--color-lemon-green)/20 flex items-center justify-center">
+            <BadgeCheck className="h-10 w-10 text-(--color-lemon-green)" strokeWidth={3} />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-4xl font-bold text-(--text-primary)">You&apos;re verified!</h1>
+            <p className="text-(--text-secondary) max-w-md mx-auto">
+              Your identity has been re-verified. Your account, balance and history are unchanged.
+            </p>
+          </div>
+          <Button
+            onClick={() => router.push(exitHref)}
+            className={primaryBtn}
+          >
+            Go to dashboard
+          </Button>
+        </div>
+      )}
+
+      {/* Safety net: never render a blank success screen for an unfinished flow. */}
+      {step === "success" &&
+        !account &&
+        (!kyc?.complete || kyc.steps.identity !== "done") &&
+        !networkError && (
+          <div className="text-center space-y-6 py-12">
+            {errorBox("Verification isn't complete yet. Let's continue.")}
+            <Button onClick={() => void loadStatus()} className={primaryBtn}>
+              Check status again
+            </Button>
+          </div>
+        )}
     </div>
   );
 };

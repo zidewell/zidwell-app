@@ -17,6 +17,10 @@ import {
   type AccountTier,
 } from "@/lib/fee";
 import { upsertSavedBankAccount } from "@/lib/saved-accounts";
+import {
+  getKycAccess,
+  kycAccessErrorBody,
+} from "@/lib/kyc/access";
 
 export async function POST(req: NextRequest) {
   const { user, newTokens } = await isAuthenticatedWithRefresh(req);
@@ -95,6 +99,32 @@ export async function POST(req: NextRequest) {
           walletFrozen: true,
         },
         { status: 403 },
+      );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
+    }
+
+    // ─── KYC + new-business activation gates ───
+    const access = await getKycAccess(userId);
+    if (!access.verified) {
+      const response = NextResponse.json(kycAccessErrorBody(access), {
+        status: 403,
+      });
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
+    }
+
+    if (access.activationRequired && !access.activationPaid) {
+      const response = NextResponse.json(
+        {
+          message:
+            "Activate your business account first. Deposit ₦2,000 or more to your virtual account — ₦1,000 is deducted as a one-time activation fee.",
+          code: "ACTIVATION_REQUIRED",
+          activationRequired: true,
+          activationFee: access.activationFee,
+          activationMinDeposit: access.activationMinDeposit,
+        },
+        { status: 409 },
       );
       if (newTokens) return createAuthResponse(await response.json(), newTokens);
       return response;

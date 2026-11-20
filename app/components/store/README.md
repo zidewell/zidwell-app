@@ -69,7 +69,7 @@ and the owner has been BVN-verified.
 │                                    │
 │  4) Activate & Pay                 │
 │       ₦2,000 activation fee        │
-│       BVN verification gate        │
+│       KYC verification gate        │
 │       → triggers Nomba checkout    │
 └──────────┬─────────────────────────┘
            │ POST /api/store/activate
@@ -135,9 +135,9 @@ const protectedLinks = [
 // Renders the Online Store nav item through <ProtectedLink/>
 ```
 
-Inside the wizard, step 4 also checks `userData.bvnVerification === "verified"`. If the user hasn't been verified, the **Pay & Activate** button is disabled and a banner invites them to verify BVN. Verification unlocks the business wallet that receives store payments.
+Inside the wizard, step 4 checks `userData.kycVerified === true` (server-computed in `/api/user/me`). If the user hasn't completed the full KYC flow, the **Pay & Activate** button is disabled and a banner invites them to verify. Verification unlocks the business wallet that receives store payments.
 
-If a user reaches `/dashboard/services/payment/dashboard` directly without verification, they will already be blocked by the sidebar.
+Store dashboard routes remain server-gated by store ownership/`activation_paid` in `proxy.ts`; KYC-protected dashboard pages use the shared `lib/kyc/routes.ts` list.
 
 ---
 

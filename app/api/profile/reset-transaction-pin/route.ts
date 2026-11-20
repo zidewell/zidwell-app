@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -38,6 +39,11 @@ export async function POST(req: NextRequest) {
         { error: "Invalid user" },
         { status: 404 }
       );
+    }
+
+    const access = await getKycAccess(userId);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
 
     if (user.pin_reset_token !== token) {

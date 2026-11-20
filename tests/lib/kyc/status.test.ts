@@ -26,6 +26,14 @@ const verified = {
   bank_account_number: "1234567890",
   verification_status: "verified",
   region: "nigeria",
+  heard_from: "friend",
+};
+
+const businessProfile = {
+  business_type: "retail",
+  team_size: "1-10",
+  is_registered: true,
+  business_name: "Zidwell Test Ltd",
 };
 
 describe("getKycStatus — step machine", () => {
@@ -39,19 +47,22 @@ describe("getKycStatus — step machine", () => {
     const s = await getKycStatus("u1");
 
     expect(s.steps).toEqual({
-      profile: "todo",
+      profile_region: "todo",
+      profile_purpose: "locked",
+      profile_business: "skipped",
+      profile_preferences: "locked",
       identity: "todo",
       pin: "locked",
       business: "skipped",
       account: "locked",
     });
-    expect(s.next).toBe("profile");
+    expect(s.next).toBe("profile_region");
     expect(s.complete).toBe(false);
     expect(s.blocked).toBeNull();
   });
 
   it("unlocks the PIN step once identity is verified", async () => {
-    mockDb({ purpose: "personal", identity_verified: true, pin_set: false });
+    mockDb({ ...verified, pin_set: false });
 
     const s = await getKycStatus("u1");
 
@@ -66,7 +77,10 @@ describe("getKycStatus — step machine", () => {
     const s = await getKycStatus("u1");
 
     expect(s.steps).toMatchObject({
-      profile: "done",
+      profile_region: "done",
+      profile_purpose: "done",
+      profile_business: "skipped",
+      profile_preferences: "done",
       identity: "done",
       pin: "done",
       business: "skipped",
@@ -77,7 +91,12 @@ describe("getKycStatus — step machine", () => {
   });
 
   it("puts identity into review when the provider flagged it", async () => {
-    mockDb({ purpose: "personal", identity_verified: false, verification_status: "needs_review" });
+    mockDb({
+      ...verified,
+      pin_set: false,
+      identity_verified: false,
+      verification_status: "needs_review",
+    });
 
     const s = await getKycStatus("u1");
 
@@ -98,15 +117,19 @@ describe("getKycStatus — step machine", () => {
   });
 
   it("requires CAC for a registered business account", async () => {
-    mockDb({
-      purpose: "business",
-      is_business_registered: true,
-      identity_verified: true,
-      pin_set: true,
-    });
+    mockDb(
+      {
+        ...verified,
+        purpose: "business",
+        is_business_registered: true,
+        bank_account_number: null,
+      },
+      { ...businessProfile, cac_verified: false, verification_status: "pending" },
+    );
 
     const s = await getKycStatus("u1");
 
+    expect(s.steps.profile_business).toBe("done");
     expect(s.steps.business).toBe("todo");
     expect(s.steps.account).toBe("locked");
     expect(s.next).toBe("business");
@@ -115,13 +138,12 @@ describe("getKycStatus — step machine", () => {
   it("treats a CAC-verified business as done", async () => {
     mockDb(
       {
+        ...verified,
         purpose: "business",
         is_business_registered: true,
-        identity_verified: true,
-        pin_set: true,
         bank_account_number: "0012345678",
       },
-      { cac_verified: true, verification_status: "verified" },
+      { ...businessProfile, cac_verified: true, verification_status: "verified" },
     );
 
     const s = await getKycStatus("u1");
@@ -132,21 +154,34 @@ describe("getKycStatus — step machine", () => {
 
   it("skips CAC when the business is declared unregistered", async () => {
     mockDb(
-      { purpose: "business", is_business_registered: true, identity_verified: true, pin_set: true },
-      { cac_verified: false, verification_status: "unregistered" },
+      {
+        ...verified,
+        purpose: "business",
+        is_business_registered: true,
+      },
+      {
+        ...businessProfile,
+        is_registered: false,
+        cac_verified: false,
+        verification_status: "unregistered",
+      },
     );
 
     const s = await getKycStatus("u1");
 
     expect(s.steps.business).toBe("skipped");
     expect(s.canDeclareUnregistered).toBe(false);
+    expect(s.complete).toBe(true);
   });
 
   it("lets an existing business customer declare unregistered", async () => {
-    mockDb(
-      { purpose: "business", kyc_cohort: "existing", identity_verified: true, pin_set: true },
-      null,
-    );
+    mockDb({
+      ...verified,
+      kyc_cohort: "existing",
+      purpose: "business",
+      region: null,
+      heard_from: null,
+    });
 
     const s = await getKycStatus("u1");
 
@@ -165,14 +200,14 @@ describe("getKycStatus — step machine", () => {
 
   it("does not force CAC for a personal account that happens to have a business row", async () => {
     mockDb(
-      { purpose: "personal", identity_verified: true, pin_set: true },
+      verified,
       { cac_verified: false, verification_status: "verified" },
     );
 
     const s = await getKycStatus("u1");
 
     expect(s.steps.business).toBe("skipped");
-    expect(s.steps.account).toBe("todo");
+    expect(s.steps.account).toBe("done");
     expect(s.legacy).toBe(false);
   });
 });

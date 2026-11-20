@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { getUserWithDetails, invalidateUserCache } from "@/lib/supabase-admin";
+import { getKycAccess } from "@/lib/kyc/access";
 import {
   getClientIp,
   getGeoLocation,
@@ -207,6 +208,8 @@ export async function POST(request: NextRequest) {
     if (!userProfile) {
       return NextResponse.json({ error: "Account not found. Please sign up first." }, { status: 404 });
     }
+
+    const kycAccess = await getKycAccess(userId);
     if (userProfile.is_blocked) {
       return NextResponse.json(
         {
@@ -379,6 +382,13 @@ export async function POST(request: NextRequest) {
       is_business_registered: userProfile.is_business_registered ?? false,
       purpose: userProfile.purpose,
 
+      kycVerified: kycAccess.verified,
+      kycComplete: kycAccess.complete,
+      kycNextStep: kycAccess.next,
+      kycCohort: userProfile.kyc_cohort ?? null,
+      reverificationRequired:
+        !kycAccess.verified && userProfile.kyc_cohort === "existing",
+
       bankName: userProfile.bank_name,
       bankAccountName: userProfile.bank_account_name,
       bankAccountNumber: userProfile.bank_account_number,
@@ -398,7 +408,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       profile,
-      isVerified: profile.isBvnVerified,
+      isVerified: profile.kycVerified,
       sessionEstablished: true,
       security: {
         riskScore: securityContext.riskScore,

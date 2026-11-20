@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { isAuthenticated } from "@/lib/auth-check-api";
 import { sendPinResetEmail } from "@/lib/email/pin-reset";
+import { getKycAccess, kycAccessErrorBody } from "@/lib/kyc/access";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -34,12 +35,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
     
-    // Check BVN requirement if your app requires it
-    if (userData.bvn_verification === 'not_submitted') {
-      return NextResponse.json(
-        { error: "BVN verification required before setting PIN" },
-        { status: 400 }
-      );
+    // KYC is required before a PIN reset can be requested.
+    const access = await getKycAccess(userId);
+    if (!access.verified) {
+      return NextResponse.json(kycAccessErrorBody(access), { status: 403 });
     }
     
     // Generate reset token
