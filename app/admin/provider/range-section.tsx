@@ -1,0 +1,305 @@
+// app/admin/nomba/range-section.tsx
+"use client";
+
+import { useCallback, useState } from "react";
+
+type Row = {
+  id?: string;
+  timeCreated?: string;
+  type?: string;
+  amount?: number | string;
+  status?: string;
+  narration?: string;
+  customerBillerId?: string;
+  [k: string]: any;
+};
+
+type SummaryDay = {
+  date: string;
+  in: number;
+  out: number;
+  count: number;
+  statuses: Record<string, number>;
+};
+
+function isoDay(d: Date) {
+  return d.toISOString().slice(0, 10);
+}
+
+// Split [from, to] into chunks of N days (default 30)
+function chunkRange(from: string, to: string, days = 30) {
+  const out: { from: string; to: string }[] = [];
+  let cur = new Date(from + "T00:00:00Z");
+  const end = new Date(to + "T23:59:59Z");
+  while (cur <= end) {
+    const next = new Date(cur);
+    next.setUTCDate(next.getUTCDate() + days);
+    const chunkEnd = next > end ? end : next;
+    out.push({ from: isoDay(cur), to: isoDay(chunkEnd) });
+    cur = new Date(chunkEnd);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return out;
+}
+
+export default function NombaRangeSection() {
+  const [dateFrom, setDateFrom] = useState("2026-07-01");
+  const [dateTo, setDateTo] = useState(new Date().toISOString().slice(0, 10));
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [summary, setSummary] = useState<SummaryDay[]>([]);
+  const [totals, setTotals] = useState<{ in: number; out: number; count: number } | null>(null);
+  const [progress, setProgress] = useState<string>("");
+
+  const run = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setRows([]);
+    setSummary([]);
+    setTotals(null);
+    try {
+      // 1) summary (single request, server loops all pages)
+      setProgress("Loading summary…");
+      const sRes = await fetch(
+        `/api/admin-apis/nomba/range-summary?dateFrom=${dateFrom}&dateTo=${dateTo}`,
+        { cache: "no-store" }
+      );
+      const sJson = await sRes.json();
+      if (!sRes.ok) throw new Error(sJson?.error ?? "Summary failed");
+      setSummary(sJson.days ?? []);
+      setTotals(sJson.totals ?? null);
+
+      // 2) full rows, chunked into ≤30-day windows to respect API limits
+      const chunks = chunkRange(dateFrom, dateTo, 30);
+      const all: Row[] = [];
+      for (let i = 0; i < chunks.length; i++) {
+        const c = chunks[i];
+        setProgress(`Loading transactions ${i + 1}/${chunks.length} (${c.from} → ${c.to})…`);
+        let cursor: string | undefined;
+        let page = 0;
+        do {
+          const qs = new URLSearchParams({
+            dateFrom: c.from + "T00:00:00",
+            dateTo: c.to + "T23:59:59",
+            maxPages: "50",
+          });
+          if (cursor) qs.set("cursor", cursor);
+          const r = await fetch(`/api/admin-apis/nomba/range?${qs}`, {
+            cache: "no-store",
+          });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j?.error ?? "Range fetch failed");
+          all.push(...(j.transactions ?? []));
+          cursor = j.nextCursor ?? undefined;
+          page++;
+          setProgress(
+            `Loading transactions ${i + 1}/${chunks.length} — page ${page} (${all.length} rows)`
+          );
+        } while (cursor);
+      }
+      setRows(all);
+      setProgress(`Done. ${all.length} transactions loaded.`);
+    } catch (e: any) {
+      setError(e?.message ?? "Failed");
+    } finally {
+      setLoading(false);
+    }
+  }, [dateFrom, dateTo]);
+
+  const exportCsv = () => {
+    if (!rows.length) return;
+    const headers = Array.from(
+      rows.reduce((s, r) => {
+        Object.keys(r).forEach((k) => s.add(k));
+        return s;
+      }, new Set<string>())
+    );
+    const lines = [
+      headers.join(","),
+      ...rows.map((r) =>
+        headers
+          .map((h) => {
+            const v = (r as any)[h];
+            if (v === undefined || v === null) return "";
+            const s = typeof v === "object" ? JSON.stringify(v) : String(v);
+            return `"${s.replace(/"/g, '""')}"`;
+          })
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `nomba-${dateFrom}-to-${dateTo}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-4">
+      <h3 className="font-semibold">Full Date Range</h3>
+      <p className="mt-1 text-xs text-(--text-secondary)">
+        Pull every Nomba transaction for the selected range. Splits into 30-day
+        chunks so the API never times out.
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-xs">
+          <span className="mb-1 text-(--text-secondary)">From</span>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="rounded-md border border-(--border-color) bg-(--bg-primary) px-2 py-2 text-sm"
+          />
+        </label>
+        <label className="flex flex-col text-xs">
+          <span className="mb-1 text-(--text-secondary)">To</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            className="rounded-md border border-(--border-color) bg-(--bg-primary) px-2 py-2 text-sm"
+          />
+        </label>
+        <button
+          onClick={run}
+          disabled={loading}
+          className="rounded-md bg-(--brand-primary) px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {loading ? "Loading…" : "Fetch range"}
+        </button>
+        <button
+          onClick={exportCsv}
+          disabled={!rows.length}
+          className="rounded-md border border-(--border-color) px-4 py-2 text-sm disabled:opacity-50"
+        >
+          Export CSV
+        </button>
+      </div>
+
+      {progress && (
+        <p className="mt-3 text-xs text-(--text-secondary)">{progress}</p>
+      )}
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+
+      {totals && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <Stat label="Txns" value={totals.count.toLocaleString()} />
+          <Stat label="Inflow" value={`₦${totals.in.toLocaleString()}`} tone="green" />
+          <Stat label="Outflow" value={`₦${totals.out.toLocaleString()}`} tone="red" />
+        </div>
+      )}
+
+      {summary.length > 0 && (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-(--border-color) text-left text-xs uppercase text-(--text-secondary)">
+                <th className="py-2 pr-3">Date</th>
+                <th className="py-2 pr-3 text-right">Count</th>
+                <th className="py-2 pr-3 text-right">Inflow</th>
+                <th className="py-2 pr-3 text-right">Outflow</th>
+                <th className="py-2 pr-3 text-right">Net</th>
+                <th className="py-2 pr-3">Statuses</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.map((d) => {
+                const net = d.in - d.out;
+                return (
+                  <tr key={d.date} className="border-b border-(--border-color)/60">
+                    <td className="py-2 pr-3">{d.date}</td>
+                    <td className="py-2 pr-3 text-right">{d.count}</td>
+                    <td className="py-2 pr-3 text-right text-green-700">
+                      ₦{d.in.toLocaleString()}
+                    </td>
+                    <td className="py-2 pr-3 text-right text-red-700">
+                      ₦{d.out.toLocaleString()}
+                    </td>
+                    <td className={`py-2 pr-3 text-right ${net >= 0 ? "text-green-700" : "text-red-700"}`}>
+                      ₦{net.toLocaleString()}
+                    </td>
+                    <td className="py-2 pr-3 text-xs text-(--text-secondary)">
+                      {Object.entries(d.statuses)
+                        .map(([k, v]) => `${k}:${v}`)
+                        .join(" · ")}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="mt-4 overflow-x-auto">
+          <div className="max-h-96 overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-(--bg-secondary)">
+                <tr className="border-b border-(--border-color) text-left text-xs uppercase text-(--text-secondary)">
+                  <th className="py-2 pr-3">Time</th>
+                  <th className="py-2 pr-3">ID</th>
+                  <th className="py-2 pr-3">Type</th>
+                  <th className="py-2 pr-3 text-right">Amount</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">Narration</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={r.id ?? i} className="border-b border-(--border-color)/60">
+                    <td className="py-2 pr-3 whitespace-nowrap">
+                      {r.timeCreated
+                        ? new Date(r.timeCreated).toLocaleString()
+                        : "—"}
+                    </td>
+                    <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
+                      {r.id ?? "—"}
+                    </td>
+                    <td className="py-2 pr-3">{r.type ?? "—"}</td>
+                    <td className="py-2 pr-3 text-right">
+                      {r.amount !== undefined && r.amount !== null
+                        ? Number(r.amount).toLocaleString()
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-3">{r.status ?? "—"}</td>
+                    <td className="max-w-[280px] truncate py-2 pr-3 text-xs">
+                      {r.narration ?? "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: "green" | "red";
+}) {
+  const cls =
+    tone === "green"
+      ? "text-green-700"
+      : tone === "red"
+      ? "text-red-700"
+      : "text-(--text-primary)";
+  return (
+    <div className="rounded-lg border border-(--border-color) p-3">
+      <div className="text-xs uppercase text-(--text-secondary)">{label}</div>
+      <div className={`mt-1 text-lg font-semibold ${cls}`}>{value}</div>
+    </div>
+  );
+}

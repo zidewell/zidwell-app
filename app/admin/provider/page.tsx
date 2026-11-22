@@ -1,6 +1,6 @@
 // app/admin/nomba/page.tsx
 "use client";
-
+import NombaRangeSection from "./range-section"; 
 import { useCallback, useEffect, useState } from "react";
 import AdminSideBar from "@/app/components/admin-components/AdminSideBar";
 import AdminHeader from "@/app/components/admin-components/AdminHeader";
@@ -118,6 +118,9 @@ export default function NombaAdminPage() {
               Live data from Nomba. Nothing here is stored in our database.
             </p>
           </header>
+
+          <NombaRangeSection />
+
 
           {/* ── Availability ─────────────────────────────────────── */}
           <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-4">
