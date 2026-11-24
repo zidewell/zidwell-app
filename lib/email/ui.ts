@@ -7,6 +7,13 @@ const BASE_URL =
     ? process.env.NEXT_PUBLIC_DEV_URL || "http://localhost:3000"
     : process.env.NEXT_PUBLIC_BASE_URL || "https://zidwell.com";
 
+export const EMAIL_ASSETS = {
+  header: `${BASE_URL}/zidwell-header.png`,
+  footer: `${BASE_URL}/zidwell-footer.png`,
+  cheers: `${BASE_URL}/cheers-transanction.gif`,
+};
+
+
 export const EMAIL_BRAND = {
   gold: "#F5B800",
   goldDark: "#DFA900",
@@ -70,8 +77,8 @@ export function emailShell(opts: {
   footerNote?: string;
 }): string {
   const { title, preheader, content, footerNote } = opts;
-  const headerImg = `${BASE_URL}/zidwell-header.png`;
-  const footerImg = `${BASE_URL}/zidwell-footer.png`;
+  const headerImg = EMAIL_ASSETS.header;
+  const footerImg = EMAIL_ASSETS.footer;
 
   return `<!DOCTYPE html>
 <html lang="en">

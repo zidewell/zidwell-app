@@ -5,8 +5,15 @@ import puppeteer from "puppeteer-core";
 import chromium from "@sparticuz/chromium";
 import fs from "fs";
 import path from "path";
-import { emailShell, ui, esc, naira, niceDate, EMAIL_BRAND } from "@/lib/email/ui";
-
+import {
+  emailShell,
+  ui,
+  esc,
+  naira,
+  niceDate,
+  EMAIL_BRAND,
+  EMAIL_ASSETS,
+} from "@/lib/email/ui";
 const baseUrl =
   process.env.NODE_ENV === "development"
     ? process.env.NEXT_PUBLIC_DEV_URL
@@ -71,7 +78,12 @@ async function sendInvoiceCreatorNotificationEmail(
           ${ui.h1("💰 Payment received")}
           ${ui.p(`You received a payment for invoice <strong>${esc(invoiceId)}</strong>.`)}
           ${ui.kvCard([
-            { label: "Amount", value: naira(amount), bold: true, color: EMAIL_BRAND.green },
+            {
+              label: "Amount",
+              value: naira(amount),
+              bold: true,
+              color: EMAIL_BRAND.green,
+            },
             { label: "Customer", value: esc(customerName) },
             { label: "Status", value: "Completed" },
           ])}
@@ -128,20 +140,46 @@ async function sendVirtualAccountDepositEmail(
         preheader: `${naira(netCredit)} has been credited to your Zidwell wallet.`,
         content: `
           ${ui.h1("✅ Credit alert")}
+
+          <div style="text-align:center; margin: 10px 0 20px;">
+            <img
+              src="${EMAIL_ASSETS.cheers}"
+              alt="Transaction successful"
+              width="180"
+              style="
+                display:block;
+                width:180px;
+                max-width:100%;
+                height:auto;
+                margin:0 auto;
+                border:0;
+              "
+            />
+          </div>
+
           ${ui.p(`Hi ${esc(user.first_name || "there")},`)}
+
           ${ui.p("Your virtual account deposit was successful.")}
+
           ${ui.kvCard([
             { label: "Amount received", value: naira(amount) },
             ...(inflowFee > 0
               ? [{ label: "Fee", value: naira(inflowFee) }]
               : []),
-            { label: "Net credit", value: naira(netCredit), bold: true, color: EMAIL_BRAND.green },
+            {
+              label: "Net credit",
+              value: naira(netCredit),
+              bold: true,
+              color: EMAIL_BRAND.green,
+            },
             { label: "Bank", value: esc(bankName) },
             { label: "Sender", value: esc(senderName) },
             { label: "Narration", value: esc(narration || "—") },
             { label: "Reference", value: esc(transactionId) },
           ])}
+
           ${ui.muted(`${naira(netCredit)} is now available in your Zidwell wallet.`)}
+
           ${ui.signature()}
         `,
       }),
@@ -150,7 +188,6 @@ async function sendVirtualAccountDepositEmail(
     console.error("Failed to send deposit email:", error);
   }
 }
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WITHDRAWAL EMAIL — unchanged (already handles fee correctly)
@@ -202,7 +239,12 @@ async function sendWithdrawalEmail(
             { label: "Account", value: esc(recipientAccount) },
             { label: "Bank", value: esc(bankName) },
             ...(!isSuccess
-              ? [{ label: "Reason", value: esc(errorDetail || "Transaction failed") }]
+              ? [
+                  {
+                    label: "Reason",
+                    value: esc(errorDetail || "Transaction failed"),
+                  },
+                ]
               : []),
           ])}
           ${
@@ -210,7 +252,7 @@ async function sendWithdrawalEmail(
               ? ui.muted("A PDF receipt is attached to this email.")
               : ui.alert(
                   "Your wallet was <strong>never charged</strong> for this transfer.",
-                  "success"
+                  "success",
                 )
           }
           ${ui.signature()}
@@ -225,7 +267,7 @@ async function sendWithdrawalEmail(
         if (logo) {
           finalHtml = receiptHtml.replace(
             /src="[^"]*\/logo\.png"/g,
-            `src="${logo}"`
+            `src="${logo}"`,
           );
         }
         const pdfBuffer = await generatePdfBufferFromHtml(finalHtml);
@@ -288,10 +330,15 @@ async function sendRefundEmail(
           ${ui.h1("🔄 Refund processed")}
           ${ui.p(`Hi ${esc(user.first_name || "there")},`)}
           ${ui.p(
-            "Your recent transfer couldn't be completed by the bank. The funds have been returned to your Zidwell wallet."
+            "Your recent transfer couldn't be completed by the bank. The funds have been returned to your Zidwell wallet.",
           )}
           ${ui.kvCard([
-            { label: "Refund amount", value: naira(refundAmount), bold: true, color: EMAIL_BRAND.green },
+            {
+              label: "Refund amount",
+              value: naira(refundAmount),
+              bold: true,
+              color: EMAIL_BRAND.green,
+            },
             ...(originalFee && originalFee > 0
               ? [{ label: "Fee refunded", value: naira(originalFee) }]
               : []),
@@ -299,7 +346,9 @@ async function sendRefundEmail(
             { label: "Recipient", value: esc(recipientName) },
             { label: "Account", value: esc(recipientAccount) },
             { label: "Bank", value: esc(bankName) },
-            ...(transactionId ? [{ label: "Transaction ID", value: esc(transactionId) }] : []),
+            ...(transactionId
+              ? [{ label: "Transaction ID", value: esc(transactionId) }]
+              : []),
           ])}
           ${ui.alert(`${naira(refundAmount)} is back in your Zidwell wallet.`, "success")}
           ${ui.signature()}
@@ -345,7 +394,9 @@ async function sendReversalEmail(
       return;
     }
 
-    const shortfallAmount = shortfall ? Math.max(0, reversedAmount - walletDebited) : 0;
+    const shortfallAmount = shortfall
+      ? Math.max(0, reversedAmount - walletDebited)
+      : 0;
 
     await transporter.sendMail({
       from: `Zidwell <${process.env.EMAIL_USER}>`,
@@ -358,25 +409,32 @@ async function sendReversalEmail(
           ${ui.h1("⚠️ Payment reversal")}
           ${ui.p(`Hi ${esc(user.first_name || "there")},`)}
           ${ui.p(
-            "A payment that was previously credited to your wallet has been reversed by the bank."
+            "A payment that was previously credited to your wallet has been reversed by the bank.",
           )}
           ${ui.kvCard([
-            { label: "Reversed amount", value: naira(reversedAmount), bold: true, color: EMAIL_BRAND.red },
+            {
+              label: "Reversed amount",
+              value: naira(reversedAmount),
+              bold: true,
+              color: EMAIL_BRAND.red,
+            },
             { label: "Debited from wallet", value: naira(walletDebited) },
             { label: "Balance before", value: naira(balanceBefore) },
             { label: "New balance", value: naira(balanceAfter) },
-            ...(description ? [{ label: "Description", value: esc(description) }] : []),
+            ...(description
+              ? [{ label: "Description", value: esc(description) }]
+              : []),
             { label: "Reference", value: esc(transactionReference) },
           ])}
           ${
             shortfall
               ? ui.alert(
                   `<strong>Insufficient balance:</strong> only ${naira(
-                    walletDebited
+                    walletDebited,
                   )} could be recovered. The remaining ${naira(
-                    shortfallAmount
+                    shortfallAmount,
                   )} is recorded against your account.`,
-                  "warning"
+                  "warning",
                 )
               : ""
           }
