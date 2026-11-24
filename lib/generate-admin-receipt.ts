@@ -16,26 +16,49 @@ function isOutflow(type?: string): boolean {
   return outflowTypes.includes((type || "").toLowerCase());
 }
 
+function pickFullNarration(...candidates: unknown[]): string | null {
+  const strings = candidates
+    .filter((v): v is string => typeof v === "string")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  if (strings.length === 0) return null;
+
+  // Prefer the longest non-empty narration string in case one field is truncated
+  return strings.reduce((longest, current) =>
+    current.length > longest.length ? current : longest
+  );
+}
+
 function getNarration(tx: any): string | null {
   if (!tx) return null;
-  return (
-    tx.narration ||
-    tx.description ||
-    tx.external_response?.data?.transaction?.narration ||
-    tx.external_response?.narration ||
-    tx.external_response?.withdrawal_details?.narration ||
-    null
+  return pickFullNarration(
+    tx.narration,
+    tx.description,
+    tx.meta?.narration,
+    tx.external_response?.narration,
+    tx.external_response?.meta?.narration,
+    tx.external_response?.description,
+    tx.external_response?.data?.transaction?.narration,
+    tx.external_response?.withdrawal_details?.narration
   );
 }
 
 function getStatusMeta(status: string) {
   const s = (status || "pending").toLowerCase();
-  if (s === "success")
+  if (s === "success" || s === "completed")
     return {
       title: "Transfer Successful",
       message: "Your transaction has been completed successfully.",
       statusClass: "success",
       color: "#E5B333",
+    };
+  if (s === "processing")
+    return {
+      title: "Transfer Processing",
+      message: "Your transaction is currently processing.",
+      statusClass: "pending",
+      color: "#f5a524",
     };
   if (s === "pending")
     return {
@@ -56,11 +79,13 @@ function getSenderName(tx: any) {
   return (
     tx.sender?.name ||
     tx.from_name ||
+    tx.external_response?.senderName ||
     tx.external_response?.data?.sender?.name ||
     tx.external_response?.sender?.name ||
     null
   );
 }
+
 function getSenderEmail(tx: any) {
   return (
     tx.sender?.email ||
@@ -70,25 +95,30 @@ function getSenderEmail(tx: any) {
     null
   );
 }
+
 function getSenderAccount(tx: any) {
   return (
     tx.sender?.accountNumber ||
     tx.sender?.account_number ||
     tx.from_account ||
+    tx.external_response?.customerBillerId ||
     tx.external_response?.withdrawal_details?.account_number ||
     tx.external_response?.data?.customer?.accountNumber ||
     null
   );
 }
+
 function getReceiverName(tx: any) {
   return (
     tx.receiver?.name ||
     tx.to_name ||
+    tx.external_response?.recipientName ||
     tx.external_response?.data?.receiver?.name ||
     tx.external_response?.receiver?.name ||
     null
   );
 }
+
 function getReceiverEmail(tx: any) {
   return (
     tx.receiver?.email ||
@@ -98,15 +128,76 @@ function getReceiverEmail(tx: any) {
     null
   );
 }
+
 function getReceiverAccount(tx: any) {
   return (
     tx.receiver?.accountNumber ||
     tx.receiver?.account_number ||
     tx.to_account ||
+    tx.external_response?.accountNumber ||
     tx.external_response?.receiver_details?.account_number ||
     tx.external_response?.data?.transaction?.aliasAccountNumber ||
     null
   );
+}
+
+function isNombaRawTransaction(n: any): boolean {
+  if (!n || typeof n !== "object") return false;
+  return Boolean(
+    n.nomba_request ||
+      n.merchant?.walletId ||
+      n.timeCreated ||
+      n.timeCompleted ||
+      n.fixedCharge !== undefined ||
+      n.amountCharged !== undefined ||
+      n.recipientName ||
+      n.senderName ||
+      (typeof n.id === "string" && n.id.startsWith("API-TRANSFER-"))
+  );
+}
+
+function resolveTimestamp(tx: any): string {
+  const raw =
+    tx?.created_at ||
+    tx?.timeCreated ||
+    tx?.timeCompleted ||
+    tx?.updated_at ||
+    tx?.external_response?.timeCreated ||
+    tx?.external_response?.timeCompleted ||
+    tx?.external_response?.created_at;
+
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+function formatReceiptDate(timestamp: unknown): string {
+  const rawStr = typeof timestamp === "string" ? timestamp : "";
+  const dateObj = timestamp ? new Date(timestamp as string | number) : new Date();
+
+  if (Number.isNaN(dateObj.getTime())) {
+    return rawStr || "N/A";
+  }
+
+  const datePart = dateObj.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Africa/Lagos",
+  });
+
+  const timePart = dateObj.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Africa/Lagos",
+  });
+
+  return `${datePart} • ${timePart}`;
 }
 
 async function getBase64Logo(): Promise<string> {
@@ -137,8 +228,6 @@ function escapeHtml(str: string): string {
 export function normalizeNombaTransaction(n: any): any {
   if (!n) return n;
 
-  // The search API returns a FLAT object; range/recent return NESTED.
-  // Pull from both shapes so the same receipt template works for both.
   const meta = n.meta ?? n.nomba_request?.data?.meta ?? {};
 
   // ── Amounts ────────────────────────────────────────────────
@@ -170,12 +259,7 @@ export function normalizeNombaTransaction(n: any): any {
   ).toLowerCase();
 
   // ── Timestamps ─────────────────────────────────────────────
-  const timeStr =
-    n.timeCreated ||
-    n.timeCompleted ||
-    n.created_at ||
-    n.nomba_request?.data?.timeCreated ||
-    new Date().toISOString();
+  const timeStr = resolveTimestamp(n);
 
   // ── IDs ────────────────────────────────────────────────────
   const reference =
@@ -187,19 +271,23 @@ export function normalizeNombaTransaction(n: any): any {
   const merchantTxRef =
     n.merchantTxRef || meta.merchantTxRef || null;
 
-  // ── Narration ──────────────────────────────────────────────
+  // ── Narration (full text) ──────────────────────────────────
   const narration =
-    n.narration ||
-    n.gatewayMessage ||
+    pickFullNarration(
+      n.narration,
+      meta.narration,
+      n.description,
+      n.nomba_request?.data?.transaction?.narration,
+      n.nomba_request?.narration,
+      n.gatewayMessage,
+      meta.gatewayMessage
+    ) ||
     n.transactionCategory ||
-    meta.gatewayMessage ||
     meta.recipientName ||
     meta.sender_name ||
     null;
 
   // ── Sender ─────────────────────────────────────────────────
-  // Flat shape: senderName, accountNumber
-  // Nested shape: meta.sender_name / meta.sender_account / meta.sender_bank
   const senderName =
     n.senderName ||
     meta.sender_name ||
@@ -219,8 +307,6 @@ export function normalizeNombaTransaction(n: any): any {
         null;
 
   // ── Receiver ───────────────────────────────────────────────
-  // Flat shape: recipientName, bankName, accountNumber
-  // Nested shape: meta.recipientName / meta.recipient_account / meta.recipient_bank
   const receiverName =
     n.recipientName ||
     meta.recipientName ||
@@ -265,16 +351,14 @@ export function normalizeNombaTransaction(n: any): any {
             bank: receiverBank,
           }
         : null,
-    // Keep original in case we need to display raw JSON
     external_response: n,
   };
 }
+
 function buildReceiptHtml(transaction: any, logoBase64: string): string {
-  // If it looks like a Nomba raw txn, normalize first
-  const tx =
-    transaction?.nomba_request || transaction?.merchant?.walletId
-      ? normalizeNombaTransaction(transaction)
-      : transaction;
+  const tx = isNombaRawTransaction(transaction)
+    ? normalizeNombaTransaction(transaction)
+    : transaction;
 
   const amount = Number(tx.amount) || 0;
   const receiptDisplay = `₦${Math.abs(amount).toLocaleString("en-NG", {
@@ -284,17 +368,11 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
   const narration = getNarration(tx);
   const statusMeta = getStatusMeta(tx.status);
   const transactionIdDisplay =
-    tx.reference || tx.merchant_tx_ref || tx.id;
+    tx.reference || tx.merchant_tx_ref || tx.id || "";
 
-  const dateObj = new Date(tx.created_at);
-  const formattedDate = `${dateObj.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  })} • ${dateObj.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-  })}`;
+  const formattedDate = formatReceiptDate(
+    tx.created_at || tx.timeCreated || tx.timeCompleted
+  );
 
   const senderName = getSenderName(tx);
   const senderEmail = getSenderEmail(tx);
@@ -302,7 +380,7 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
   const receiverName = getReceiverName(tx);
   const receiverEmail = getReceiverEmail(tx);
   const receiverAccount = getReceiverAccount(tx);
-  const feeAmount = tx.fee || 0;
+  const feeAmount = Number(tx.fee ?? tx.fixedCharge ?? 0) || 0;
   const logoSrc = logoBase64 || "/logo.png";
 
   let statusIconSvg = "";
@@ -318,7 +396,7 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Zidwell Receipt | ${transactionIdDisplay}</title>
+<title>Zidwell Receipt | ${escapeHtml(String(transactionIdDisplay))}</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Arial', 'Helvetica', sans-serif; }
   body { background: #101010; display: flex; justify-content: center; padding: 30px 20px; }
@@ -342,18 +420,16 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
   .section-title { display: flex; align-items: center; gap: 15px; margin: 40px 0 25px; }
   .section-title .line { flex: 1; height: 1px; background: #E5B333; }
   .section-title span { color: #E5B333; font-weight: 600; text-transform: uppercase; }
-  .detail-row { display: flex; justify-content: space-between; padding: 20px 0; border-bottom: 1px solid #f0e0a3; }
+  .detail-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 0; border-bottom: 1px solid #f0e0a3; }
   .detail-row-last { border-bottom: none; }
-  .left { display: flex; gap: 15px; align-items: center; }
-  .icon { width: 42px; height: 42px; background: #101010; border-radius: 50%; color: #E5B333; display: flex; justify-content: center; align-items: center; }
+  .left { display: flex; gap: 15px; align-items: flex-start; min-width: 0; }
+  .icon { width: 42px; height: 42px; flex: 0 0 42px; background: #101010; border-radius: 50%; color: #E5B333; display: flex; justify-content: center; align-items: center; }
   .detail-title { font-size: 15px; color: #444; }
-  .detail-value { font-weight: 600; margin-top: 4px; }
+  .detail-value { font-weight: 600; margin-top: 4px; overflow-wrap: anywhere; word-break: break-word; }
 
-  /* Keep long narration text fully visible and allow it to grow vertically. */
   .narration-row {
     display: block;
     width: 100%;
-    align-items: flex-start;
   }
   .narration-row .left {
     display: flex;
@@ -361,9 +437,6 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
     width: 100%;
     min-width: 0;
     gap: 15px;
-  }
-  .narration-row .icon {
-    flex: 0 0 42px;
   }
   .narration-content {
     flex: 1;
@@ -377,12 +450,12 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
     white-space: pre-wrap;
     overflow: visible;
     overflow-wrap: anywhere;
-    word-break: normal;
+    word-break: break-word;
     max-width: 100%;
   }
 
-  .sub { color: #777; font-size: 14px; }
-  .right { font-weight: 600; }
+  .sub { color: #777; font-size: 14px; overflow-wrap: anywhere; }
+  .right { font-weight: 600; text-align: right; flex-shrink: 0; }
   .footer { height: 50px; color: #fff; font-size:12px; display: flex; justify-content: center; align-items: center; position: relative; background: #101010; }
   .footer::before { content: ""; position: absolute; top: -40px; left: 0; width: 100%; height: 80px; background: #101010; border-top: 2px solid #E5B333; border-top-left-radius: 70%; border-top-right-radius: 70%; }
   .footer span { position: relative; z-index: 2; }
@@ -390,12 +463,12 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
 </head>
 <body>
 <div class="receipt">
-  <div class="header"><div class="logo"><img src="${logoSrc}" alt="Zidwell Logo"></div></div>
+  <div class="header"><div class="logo"><img src="${escapeHtml(logoSrc)}" alt="Zidwell Logo"></div></div>
   <div class="content">
     <div class="status-icon">${statusIconSvg}</div>
-    <div class="title"><h1>${statusMeta.title}</h1><p>${statusMeta.message}</p></div>
+    <div class="title"><h1>${escapeHtml(statusMeta.title)}</h1><p>${escapeHtml(statusMeta.message)}</p></div>
     <div class="divider"><div class="divider-line"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="divider-line"></div></div>
-    <div class="amount"><div class="amount-label">Amount</div><div class="amount-value">${receiptDisplay}</div></div>
+    <div class="amount"><div class="amount-label">Amount</div><div class="amount-value">${escapeHtml(receiptDisplay)}</div></div>
     <div class="section-title"><div class="line"></div><span>Transaction Details</span><div class="line"></div></div>
 
     <div class="detail-row">
@@ -403,7 +476,7 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
         <div><div class="detail-title">Date & Time</div></div>
       </div>
-      <div class="right">${formattedDate}</div>
+      <div class="right">${escapeHtml(formattedDate)}</div>
     </div>
 
     ${
@@ -459,7 +532,7 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
     <div class="detail-row detail-row-last">
       <div class="left">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
-        <div><div class="detail-title">Transaction ID</div><div class="detail-value">${escapeHtml(transactionIdDisplay)}</div></div>
+        <div><div class="detail-title">Transaction ID</div><div class="detail-value">${escapeHtml(String(transactionIdDisplay))}</div></div>
       </div>
     </div>
   </div>
@@ -473,9 +546,9 @@ export async function downloadTransactionReceipt(transaction: any) {
   const logoBase64 = await getBase64Logo();
   const receiptHTML = buildReceiptHtml(transaction, logoBase64);
   const transactionIdDisplay =
-    transaction.reference ||
-    transaction.merchant_tx_ref ||
-    transaction.id ||
+    transaction?.reference ||
+    transaction?.merchant_tx_ref ||
+    transaction?.id ||
     "receipt";
 
   const response = await fetch("/api/generate-pdf", {
