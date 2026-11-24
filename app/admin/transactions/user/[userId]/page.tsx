@@ -11,6 +11,7 @@ import Loader from "@/app/components/Loader";
 import { Button } from "@/app/components/ui/button";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/lib/dashboard-utils";
+import { downloadTransactionReceipt } from "@/lib/generate-admin-receipt"; 
 
 function extractTransactionFees(tx: any): { appFee: number; nombaFee: number } {
   if (!tx.external_response) return { appFee: 0, nombaFee: 0 };
@@ -35,6 +36,7 @@ export default function UserTransactionsPage() {
   const params = useParams();
   const userId = params?.userId as string;
   const [page, setPage] = useState(1);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const apiUrl = useMemo(() => {
     if (!userId) return null;
@@ -57,6 +59,22 @@ export default function UserTransactionsPage() {
   const total = data?.total ?? data?.pagination?.totalItems ?? 0;
   const totalPages = Math.ceil(total / 20) || 1;
   const stats = data?.stats ?? {};
+
+  const handleDownloadReceipt = async (row: any) => {
+    if (String(row.status).toLowerCase() !== "success") {
+      alert("Receipts are only available for successful transactions.");
+      return;
+    }
+    setDownloadingId(row.id);
+    try {
+      await downloadTransactionReceipt(row);
+    } catch (err) {
+      console.error("Receipt download failed:", err);
+      alert("Failed to download receipt. Please try again.");
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const columns = [
     { key: "reference", label: "Reference" },
@@ -97,6 +115,51 @@ export default function UserTransactionsPage() {
       },
     },
     { key: "created_at", label: "Date" },
+    {
+      key: "actions",
+      label: "Receipt",
+      render: (_v: any, row: any) => {
+        const isSuccess = String(row.status).toLowerCase() === "success";
+        const isDownloading = downloadingId === row.id;
+        return (
+          <button
+            type="button"
+            onClick={() => handleDownloadReceipt(row)}
+            disabled={!isSuccess || isDownloading}
+            title={
+              isSuccess
+                ? "Download receipt"
+                : "Only successful transactions have receipts"
+            }
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-md border transition-colors ${
+              isSuccess
+                ? "border-(--border-color) text-(--text-primary) hover:bg-(--bg-secondary)"
+                : "border-(--border-color) text-(--text-secondary) opacity-40 cursor-not-allowed"
+            }`}
+          >
+            {isDownloading ? (
+              <span className="text-xs">…</span>
+            ) : (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            )}
+          </button>
+        );
+      },
+    },
   ];
 
   if (isLoading) {

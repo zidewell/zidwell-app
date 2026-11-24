@@ -1,7 +1,8 @@
-// app/admin/nomba/range-section.tsx
+// app/admin/provider/range-section.tsx
 "use client";
 
 import { useCallback, useState } from "react";
+import { downloadTransactionReceipt } from "@/lib/generate-admin-receipt"; 
 
 type Row = {
   id?: string;
@@ -26,7 +27,6 @@ function isoDay(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
-// Split [from, to] into chunks of N days (default 30)
 function chunkRange(from: string, to: string, days = 30) {
   const out: { from: string; to: string }[] = [];
   let cur = new Date(from + "T00:00:00Z");
@@ -49,8 +49,31 @@ export default function NombaRangeSection() {
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [summary, setSummary] = useState<SummaryDay[]>([]);
-  const [totals, setTotals] = useState<{ in: number; out: number; count: number } | null>(null);
+  const [totals, setTotals] = useState<{
+    in: number;
+    out: number;
+    count: number;
+  } | null>(null);
   const [progress, setProgress] = useState<string>("");
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadReceipt = useCallback(async (r: Row) => {
+    const s = String(r.status ?? "").toUpperCase();
+    if (s !== "SUCCESS") {
+      alert("Receipts are only available for successful transactions.");
+      return;
+    }
+    const key = r.id ?? "";
+    setDownloadingId(key);
+    try {
+      await downloadTransactionReceipt(r);
+    } catch (e) {
+      console.error(e);
+      alert("Failed to download receipt. Please try again.");
+    } finally {
+      setDownloadingId(null);
+    }
+  }, []);
 
   const run = useCallback(async () => {
     setLoading(true);
@@ -59,7 +82,6 @@ export default function NombaRangeSection() {
     setSummary([]);
     setTotals(null);
     try {
-      // 1) summary (single request, server loops all pages)
       setProgress("Loading summary…");
       const sRes = await fetch(
         `/api/admin-apis/nomba/range-summary?dateFrom=${dateFrom}&dateTo=${dateTo}`,
@@ -70,12 +92,13 @@ export default function NombaRangeSection() {
       setSummary(sJson.days ?? []);
       setTotals(sJson.totals ?? null);
 
-      // 2) full rows, chunked into ≤30-day windows to respect API limits
       const chunks = chunkRange(dateFrom, dateTo, 30);
       const all: Row[] = [];
       for (let i = 0; i < chunks.length; i++) {
         const c = chunks[i];
-        setProgress(`Loading transactions ${i + 1}/${chunks.length} (${c.from} → ${c.to})…`);
+        setProgress(
+          `Loading transactions ${i + 1}/${chunks.length} (${c.from} → ${c.to})…`
+        );
         let cursor: string | undefined;
         let page = 0;
         do {
@@ -188,8 +211,16 @@ export default function NombaRangeSection() {
       {totals && (
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <Stat label="Txns" value={totals.count.toLocaleString()} />
-          <Stat label="Inflow" value={`₦${totals.in.toLocaleString()}`} tone="green" />
-          <Stat label="Outflow" value={`₦${totals.out.toLocaleString()}`} tone="red" />
+          <Stat
+            label="Inflow"
+            value={`₦${totals.in.toLocaleString()}`}
+            tone="green"
+          />
+          <Stat
+            label="Outflow"
+            value={`₦${totals.out.toLocaleString()}`}
+            tone="red"
+          />
         </div>
       )}
 
@@ -210,7 +241,10 @@ export default function NombaRangeSection() {
               {summary.map((d) => {
                 const net = d.in - d.out;
                 return (
-                  <tr key={d.date} className="border-b border-(--border-color)/60">
+                  <tr
+                    key={d.date}
+                    className="border-b border-(--border-color)/60"
+                  >
                     <td className="py-2 pr-3">{d.date}</td>
                     <td className="py-2 pr-3 text-right">{d.count}</td>
                     <td className="py-2 pr-3 text-right text-green-700">
@@ -219,7 +253,11 @@ export default function NombaRangeSection() {
                     <td className="py-2 pr-3 text-right text-red-700">
                       ₦{d.out.toLocaleString()}
                     </td>
-                    <td className={`py-2 pr-3 text-right ${net >= 0 ? "text-green-700" : "text-red-700"}`}>
+                    <td
+                      className={`py-2 pr-3 text-right ${
+                        net >= 0 ? "text-green-700" : "text-red-700"
+                      }`}
+                    >
                       ₦{net.toLocaleString()}
                     </td>
                     <td className="py-2 pr-3 text-xs text-(--text-secondary)">
@@ -247,31 +285,77 @@ export default function NombaRangeSection() {
                   <th className="py-2 pr-3 text-right">Amount</th>
                   <th className="py-2 pr-3">Status</th>
                   <th className="py-2 pr-3">Narration</th>
+                  <th className="py-2 pr-3">Receipt</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={r.id ?? i} className="border-b border-(--border-color)/60">
-                    <td className="py-2 pr-3 whitespace-nowrap">
-                      {r.timeCreated
-                        ? new Date(r.timeCreated).toLocaleString()
-                        : "—"}
-                    </td>
-                    <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
-                      {r.id ?? "—"}
-                    </td>
-                    <td className="py-2 pr-3">{r.type ?? "—"}</td>
-                    <td className="py-2 pr-3 text-right">
-                      {r.amount !== undefined && r.amount !== null
-                        ? Number(r.amount).toLocaleString()
-                        : "—"}
-                    </td>
-                    <td className="py-2 pr-3">{r.status ?? "—"}</td>
-                    <td className="max-w-[280px] truncate py-2 pr-3 text-xs">
-                      {r.narration ?? "—"}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((r, i) => {
+                  const isSuccess =
+                    String(r.status ?? "").toUpperCase() === "SUCCESS";
+                  const isDownloading = downloadingId === (r.id ?? "");
+                  return (
+                    <tr
+                      key={r.id ?? i}
+                      className="border-b border-(--border-color)/60"
+                    >
+                      <td className="py-2 pr-3 whitespace-nowrap">
+                        {r.timeCreated
+                          ? new Date(r.timeCreated).toLocaleString()
+                          : "—"}
+                      </td>
+                      <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
+                        {r.id ?? "—"}
+                      </td>
+                      <td className="py-2 pr-3">{r.type ?? "—"}</td>
+                      <td className="py-2 pr-3 text-right">
+                        {r.amount !== undefined && r.amount !== null
+                          ? Number(r.amount).toLocaleString()
+                          : "—"}
+                      </td>
+                      <td className="py-2 pr-3">{r.status ?? "—"}</td>
+                      <td className="max-w-[280px] truncate py-2 pr-3 text-xs">
+                        {r.narration ?? "—"}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadReceipt(r)}
+                          disabled={!isSuccess || isDownloading}
+                          title={
+                            isSuccess
+                              ? "Download receipt"
+                              : "Only successful transactions have receipts"
+                          }
+                          className={`inline-flex items-center justify-center h-8 w-8 rounded-md border transition-colors ${
+                            isSuccess
+                              ? "border-(--border-color) text-(--text-primary) hover:bg-(--bg-primary)"
+                              : "border-(--border-color) text-(--text-secondary) opacity-40 cursor-not-allowed"
+                          }`}
+                        >
+                          {isDownloading ? (
+                            <span className="text-xs">…</span>
+                          ) : (
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                              <polyline points="7 10 12 15 17 10" />
+                              <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,9 +1,10 @@
-// app/admin/nomba/page.tsx
+// app/admin/provider/page.tsx
 "use client";
-import NombaRangeSection from "./range-section"; 
+import NombaRangeSection from "./range-section";
 import { useCallback, useEffect, useState } from "react";
 import AdminSideBar from "@/app/components/admin-components/AdminSideBar";
 import AdminHeader from "@/app/components/admin-components/AdminHeader";
+import { downloadTransactionReceipt } from "@/lib/generate-admin-receipt"; 
 
 type NombaStatus = {
   available: boolean;
@@ -34,13 +35,32 @@ export default function NombaAdminPage() {
   const [recentLoading, setRecentLoading] = useState(false);
   const [recentError, setRecentError] = useState<string | null>(null);
 
-  const [searchMode, setSearchMode] = useState<"orderReference" | "transactionRef">(
-    "orderReference"
-  );
+  const [searchMode, setSearchMode] = useState<
+    "orderReference" | "transactionRef"
+  >("orderReference");
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResult, setSearchResult] = useState<NombaTxn | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
+
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadReceipt = useCallback(async (tx: NombaTxn) => {
+    if (String(tx.status ?? "").toUpperCase() !== "SUCCESS") {
+      alert("Receipts are only available for successful transactions.");
+      return;
+    }
+    const key = tx.id ?? "";
+    setDownloadingId(key);
+    try {
+      await downloadTransactionReceipt(tx);
+    } catch (e) {
+      console.error("Receipt download failed:", e);
+      alert("Failed to download receipt. Please try again.");
+    } finally {
+      setDownloadingId(null);
+    }
+  }, []);
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -61,10 +81,9 @@ export default function NombaAdminPage() {
     setRecentLoading(true);
     setRecentError(null);
     try {
-      const r = await fetch(
-        `/api/admin-apis/nomba/recent?limit=${limit}`,
-        { cache: "no-store" }
-      );
+      const r = await fetch(`/api/admin-apis/nomba/recent?limit=${limit}`, {
+        cache: "no-store",
+      });
       const j = await r.json();
       if (!r.ok) throw new Error(j?.error ?? "Failed to load transactions");
       setRecent(j.transactions ?? []);
@@ -102,6 +121,9 @@ export default function NombaAdminPage() {
     loadRecent(5);
   }, [loadStatus, loadRecent]);
 
+  const isSuccess = (tx: NombaTxn | null) =>
+    String(tx?.status ?? "").toUpperCase() === "SUCCESS";
+
   return (
     <div className="flex min-h-screen bg-(--bg-primary)">
       <AdminSideBar />
@@ -120,7 +142,6 @@ export default function NombaAdminPage() {
           </header>
 
           <NombaRangeSection />
-
 
           {/* ── Availability ─────────────────────────────────────── */}
           <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-4">
@@ -213,13 +234,14 @@ export default function NombaAdminPage() {
                     <th className="py-2 pr-3">Type</th>
                     <th className="py-2 pr-3">Amount</th>
                     <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Receipt</th>
                   </tr>
                 </thead>
                 <tbody>
                   {recentLoading && recent.length === 0 && (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="py-4 text-center text-(--text-secondary)"
                       >
                         Loading…
@@ -229,37 +251,48 @@ export default function NombaAdminPage() {
                   {!recentLoading && recent.length === 0 && !recentError && (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="py-4 text-center text-(--text-secondary)"
                       >
                         No transactions found.
                       </td>
                     </tr>
                   )}
-                  {recent.map((t, i) => (
-                    <tr
-                      key={t.id ?? i}
-                      className="border-b border-(--border-color)/60"
-                    >
-                      <td className="py-2 pr-3">
-                        {t.timeCreated
-                          ? new Date(t.timeCreated).toLocaleString()
-                          : "—"}
-                      </td>
-                      <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
-                        {t.id ?? "—"}
-                      </td>
-                      <td className="py-2 pr-3">{t.type ?? "—"}</td>
-                      <td className="py-2 pr-3">
-                        {t.amount !== undefined && t.amount !== null
-                          ? Number(t.amount).toLocaleString()
-                          : "—"}
-                      </td>
-                      <td className="py-2 pr-3">
-                        <StatusPill value={t.status} />
-                      </td>
-                    </tr>
-                  ))}
+                  {recent.map((t, i) => {
+                    const ok = isSuccess(t);
+                    const isDownloading = downloadingId === (t.id ?? "");
+                    return (
+                      <tr
+                        key={t.id ?? i}
+                        className="border-b border-(--border-color)/60"
+                      >
+                        <td className="py-2 pr-3">
+                          {t.timeCreated
+                            ? new Date(t.timeCreated).toLocaleString()
+                            : "—"}
+                        </td>
+                        <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
+                          {t.id ?? "—"}
+                        </td>
+                        <td className="py-2 pr-3">{t.type ?? "—"}</td>
+                        <td className="py-2 pr-3">
+                          {t.amount !== undefined && t.amount !== null
+                            ? Number(t.amount).toLocaleString()
+                            : "—"}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <StatusPill value={t.status} />
+                        </td>
+                        <td className="py-2 pr-3">
+                          <ReceiptIconButton
+                            disabled={!ok || isDownloading}
+                            loading={isDownloading}
+                            onClick={() => handleDownloadReceipt(t)}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -307,23 +340,148 @@ export default function NombaAdminPage() {
 
             {searchResult && (
               <div className="mt-4 rounded-lg border border-(--border-color) p-3">
-                <div className="mb-2 flex flex-wrap items-center gap-3">
+                {/* ── Prominent header with Download Receipt ── */}
+                <div className="mb-3 flex flex-wrap items-center gap-3">
                   <StatusPill value={searchResult.status} />
-                  <span className="text-sm">
+                  <span className="text-sm font-medium">
+                    ₦
                     {searchResult.amount !== undefined
-                      ? Number(searchResult.amount).toLocaleString()
-                      : "—"}{" "}
-                    · {searchResult.type ?? "—"}
+                      ? Number(searchResult.amount).toLocaleString("en-NG", {
+                          minimumFractionDigits: 2,
+                        })
+                      : "0.00"}
                   </span>
                   <span className="text-xs text-(--text-secondary)">
+                    {searchResult.type ?? "—"} ·{" "}
                     {searchResult.timeCreated
                       ? new Date(searchResult.timeCreated).toLocaleString()
-                      : ""}
+                      : "—"}
                   </span>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadReceipt(searchResult)}
+                    disabled={
+                      !isSuccess(searchResult) ||
+                      downloadingId === (searchResult.id ?? "")
+                    }
+                    title={
+                      isSuccess(searchResult)
+                        ? "Download receipt PDF"
+                        : "Only successful transactions have receipts"
+                    }
+                    className={`ml-auto inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors ${
+                      isSuccess(searchResult)
+                        ? "border-(--color-accent-yellow) bg-(--color-accent-yellow) text-(--color-ink) hover:bg-(--color-accent-yellow)/90"
+                        : "border-(--border-color) opacity-40 cursor-not-allowed"
+                    }`}
+                  >
+                    {downloadingId === (searchResult.id ?? "") ? (
+                      <>
+                        <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        Generating…
+                      </>
+                    ) : (
+                      <>
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="7 10 12 15 17 10" />
+                          <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                        Download Receipt
+                      </>
+                    )}
+                  </button>
                 </div>
-                <pre className="overflow-x-auto rounded bg-(--bg-primary) p-3 text-xs">
-                  {JSON.stringify(searchResult, null, 2)}
-                </pre>
+
+                {/* ── Quick summary ── */}
+                <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
+                  <SummaryRow
+                    label="Transaction ID"
+                    value={searchResult.id ?? "—"}
+                    mono
+                  />
+                  <SummaryRow
+                    label="Merchant Ref"
+                    value={searchResult.merchantTxRef ?? "—"}
+                    mono
+                  />
+                  <SummaryRow
+                    label="From"
+                    value={
+                      searchResult.senderName ??
+                      searchResult.customer?.senderName ??
+                      "—"
+                    }
+                  />
+                  <SummaryRow
+                    label="To"
+                    value={
+                      searchResult.recipientName ??
+                      searchResult.customer?.recipientName ??
+                      "—"
+                    }
+                  />
+                  <SummaryRow
+                    label="Bank"
+                    value={searchResult.bankName ?? "—"}
+                  />
+                  <SummaryRow
+                    label="Fee"
+                    value={
+                      searchResult.fixedCharge !== undefined
+                        ? `₦${Number(searchResult.fixedCharge).toLocaleString(
+                            "en-NG",
+                            { minimumFractionDigits: 2 }
+                          )}`
+                        : "—"
+                    }
+                  />
+                  <SummaryRow
+                    label="Amount Charged"
+                    value={
+                      searchResult.amountCharged !== undefined
+                        ? `₦${Number(searchResult.amountCharged).toLocaleString(
+                            "en-NG",
+                            { minimumFractionDigits: 2 }
+                          )}`
+                        : "—"
+                    }
+                  />
+                  <SummaryRow
+                    label="RRN"
+                    value={searchResult.rrn ?? "—"}
+                    mono
+                  />
+                  <SummaryRow
+                    label="Narration"
+                    value={searchResult.narration ?? "—"}
+                  />
+                  <SummaryRow
+                    label="Category"
+                    value={searchResult.transactionCategory ?? "—"}
+                  />
+                </div>
+
+                {/* ── Raw JSON dump ── */}
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs text-(--text-secondary) hover:text-(--text-primary)">
+                    Show raw response
+                  </summary>
+                  <pre className="mt-2 overflow-x-auto rounded bg-(--bg-primary) p-3 text-xs">
+                    {JSON.stringify(searchResult, null, 2)}
+                  </pre>
+                </details>
               </div>
             )}
           </section>
@@ -332,6 +490,8 @@ export default function NombaAdminPage() {
     </div>
   );
 }
+
+/* ─── Small helpers ───────────────────────────────────────── */
 
 function StatusPill({ value }: { value?: string | null }) {
   const v = (value ?? "").toUpperCase();
@@ -347,5 +507,72 @@ function StatusPill({ value }: { value?: string | null }) {
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${cls}`}>
       {v || "UNKNOWN"}
     </span>
+  );
+}
+
+function SummaryRow({
+  label,
+  value,
+  mono,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b border-(--border-color)/40 py-1">
+      <span className="text-(--text-secondary)">{label}</span>
+      <span
+        className={`text-right break-all ${
+          mono ? "font-mono text-xs" : ""
+        } text-(--text-primary)`}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function ReceiptIconButton({
+  disabled,
+  loading,
+  onClick,
+}: {
+  disabled: boolean;
+  loading: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={disabled ? "Only successful transactions have receipts" : "Download receipt"}
+      className={`inline-flex items-center justify-center h-8 w-8 rounded-md border transition-colors ${
+        disabled
+          ? "border-(--border-color) text-(--text-secondary) opacity-40 cursor-not-allowed"
+          : "border-(--border-color) text-(--text-primary) hover:bg-(--bg-primary)"
+      }`}
+    >
+      {loading ? (
+        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      ) : (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      )}
+    </button>
   );
 }
