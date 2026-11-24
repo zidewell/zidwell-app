@@ -348,6 +348,39 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
   .icon { width: 42px; height: 42px; background: #101010; border-radius: 50%; color: #E5B333; display: flex; justify-content: center; align-items: center; }
   .detail-title { font-size: 15px; color: #444; }
   .detail-value { font-weight: 600; margin-top: 4px; }
+
+  /* Keep long narration text fully visible and allow it to grow vertically. */
+  .narration-row {
+    display: block;
+    width: 100%;
+    align-items: flex-start;
+  }
+  .narration-row .left {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    min-width: 0;
+    gap: 15px;
+  }
+  .narration-row .icon {
+    flex: 0 0 42px;
+  }
+  .narration-content {
+    flex: 1;
+    min-width: 0;
+    overflow: visible;
+  }
+  .narration-content .detail-value {
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    max-width: 100%;
+  }
+
   .sub { color: #777; font-size: 14px; }
   .right { font-weight: 600; }
   .footer { height: 50px; color: #fff; font-size:12px; display: flex; justify-content: center; align-items: center; position: relative; background: #101010; }
@@ -399,10 +432,13 @@ function buildReceiptHtml(transaction: any, logoBase64: string): string {
 
     ${
       narration
-        ? `<div class="detail-row">
+        ? `<div class="detail-row narration-row">
       <div class="left">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-        <div><div class="detail-title">Narration</div><div class="detail-value" style="font-weight: 400; font-size: 14px;">${escapeHtml(narration)}</div></div>
+        <div class="narration-content">
+          <div class="detail-title">Narration</div>
+          <div class="detail-value">${escapeHtml(String(narration))}</div>
+        </div>
       </div>
     </div>`
         : ""
