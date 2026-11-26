@@ -7,7 +7,7 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({ from: fromMock }),
 }));
 
-import { GET } from "@/app/api/check-remaning-free-invoice/route";
+import { GET } from "@/app/api/(invoice)/check-remaning-free-invoice/route";
 
 const url = (userId?: string) =>
   new Request(

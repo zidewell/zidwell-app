@@ -40,9 +40,9 @@ export function PricingNew() {
     activeTier !== "starter";
 
   const activeUntilLabel = useMemo(() => {
-    if (!subscription?.expires_at) return null;
+    if (!subscription?.expiresAt) return null;
     try {
-      return new Date(subscription.expires_at).toLocaleDateString(undefined, {
+      return new Date(subscription.expiresAt).toLocaleDateString(undefined, {
         year: "numeric",
         month: "short",
         day: "numeric",
@@ -50,7 +50,7 @@ export function PricingNew() {
     } catch {
       return null;
     }
-  }, [subscription?.expires_at]);
+  }, [subscription?.expiresAt]);
 
   const redirectToLogin = () => {
     const cb = encodeURIComponent(

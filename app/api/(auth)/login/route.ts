@@ -10,9 +10,9 @@
 //  - login_history / trusted_devices writes are awaited (fire-and-forget is killed on serverless)
 //  - geo lookup only after the password is correct
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { getUserWithDetails, invalidateUserCache } from "@/lib/supabase-admin";
+import { setSessionCookies } from "@/lib/session-cookies";
 import { getKycAccess } from "@/lib/kyc/access";
 import {
   getClientIp,
@@ -307,15 +307,9 @@ export async function POST(request: NextRequest) {
     }
 
     // ─── COOKIES ───
-    const secure = process.env.NODE_ENV === "production";
-    const cookieStore = await cookies();
-    const base = { secure, sameSite: "lax" as const, path: "/" };
-    cookieStore.set("sb-access-token", access_token, { ...base, httpOnly: true, maxAge: 60 * 60 * 24 * 7 });
-    cookieStore.set("sb-refresh-token", refresh_token, { ...base, httpOnly: true, maxAge: 60 * 60 * 24 * 30 });
-    cookieStore.set("sb-client-session", "true", { ...base, httpOnly: false, maxAge: 60 * 60 * 24 * 7 });
-    cookieStore.set("sb-login-time", Date.now().toString(), { ...base, httpOnly: false, maxAge: 60 * 60 });
-    cookieStore.set("sb-session-risk", String(securityContext.riskScore), { ...base, httpOnly: true, maxAge: 60 * 60 * 24 });
-    cookieStore.set("sb-session-id", sessionToken, { ...base, httpOnly: true, maxAge: 60 * 60 * 24 * 7 });
+    // Set on the response itself so the session is committed atomically with
+    // this success response. setSessionCookies() also clears legacy
+    // domain-scoped duplicates that can make the dashboard bounce back here.
 
     // ─── AUDIT WRITES (awaited; non-fatal) ───
     await Promise.allSettled([
@@ -406,7 +400,7 @@ export async function POST(request: NextRequest) {
 
     console.log(`Login completed in ${Date.now() - startTime}ms for ${email}`);
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       profile,
       isVerified: profile.kycVerified,
       sessionEstablished: true,
@@ -418,6 +412,16 @@ export async function POST(request: NextRequest) {
         newDevice: !securityContext.isKnownDevice,
       },
     });
+
+    setSessionCookies(response, {
+      accessToken: access_token,
+      refreshToken: refresh_token,
+      loginTime: Date.now(),
+      sessionId: sessionToken,
+      riskScore: securityContext.riskScore,
+    });
+
+    return response;
   } catch (err: any) {
     console.error("Secure Login API Error:", err?.message);
     if (isNetworkError(err)) return NextResponse.json(UNREACHABLE, { status: 503 });

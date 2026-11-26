@@ -1,4 +1,4 @@
-// app/components/admin-components/dashboard/GrowthIndicator.tsx
+﻿// app/components/admin-components/dashboard/GrowthIndicator.tsx
 "use client";
 
 import React from "react";
@@ -9,7 +9,7 @@ interface GrowthIndicatorProps {
 
 export default function GrowthIndicator({ value }: GrowthIndicatorProps) {
   if (typeof value !== "number" || Number.isNaN(value)) {
-    return <span className="text-xs text-(--text-secondary)">—</span>;
+    return <span className="text-xs text-(--text-secondary)">ΓÇö</span>;
   }
 
   const positive = value >= 0;
@@ -21,7 +21,7 @@ export default function GrowthIndicator({ value }: GrowthIndicatorProps) {
         positive ? "text-[--color-lemon-green]" : "text-destructive"
       }`}
     >
-      <span aria-hidden>{positive ? "▲" : "▼"}</span>
+      <span aria-hidden>{positive ? "Γû▓" : "Γû╝"}</span>
       <span>{formatted}%</span>
     </span>
   );

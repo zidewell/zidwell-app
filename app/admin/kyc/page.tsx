@@ -99,9 +99,9 @@ export default function KycPage() {
       key: "first_name",
       label: "User",
       render: (_v: any, row: any) => (
-        <div className="flex flex-col">
+        <div className="flex flex-col min-w-[200px]">
           <span className="font-medium">
-            {row.user?.first_name ?? "—"} {row.user?.last_name ?? ""}
+            {row.user?.full_name || `${row.user?.first_name ?? ""} ${row.user?.last_name ?? ""}`.trim() || "—"}
           </span>
           <span className="text-xs text-(--text-secondary)">{row.user?.email ?? "—"}</span>
         </div>
@@ -114,25 +114,33 @@ export default function KycPage() {
       render: (_v: any, row: any) => row.user?.phone ?? "—",
     },
     {
-      key: "status",
-      label: "Status",
-      render: (v: any) => {
-        const s = String(v ?? "pending");
-        const cls =
-          s === "approved"
-            ? "bg-[--color-lemon-green]/15 text-[--color-lemon-green]"
-            : s === "pending"
-            ? "bg-[--color-accent-yellow]/15 text-[--color-accent-yellow]"
-            : "bg-destructive/15 text-destructive";
-        const icon = s === "approved" ? "✓" : s === "rejected" ? "✗" : "⏳";
-        return (
-          <span className={`squircle-sm px-2 py-1 text-xs ${cls}`}>
-            {icon} {s}
-          </span>
+      key: "processing_transactions",
+      label: "Processing Tx",
+      render: (v: any, row: any) => {
+        const n = Number(v ?? 0);
+        return n > 0 ? (
+          <span className="squircle-sm px-2 py-1 text-xs bg-[--color-accent-yellow]/15 text-[--color-accent-yellow]">⏳ {n}</span>
+        ) : (
+          <span className="text-xs text-(--text-secondary)">0</span>
         );
       },
     },
-    { key: "created_at", label: "Submitted" },
+    {
+      key: "status",
+      label: "KYC Status",
+      render: (v: any) => {
+        const s = String(v ?? "not_started");
+        const cls =
+          s === "approved"
+            ? "bg-[--color-lemon-green]/15 text-[--color-lemon-green]"
+            : s === "processing" || s === "pending" || s === "not_started"
+            ? "bg-[--color-accent-yellow]/15 text-[--color-accent-yellow]"
+            : "bg-destructive/15 text-destructive";
+        const icon = s === "approved" ? "✓" : s === "rejected" ? "✗" : "⏳";
+        return <span className={`squircle-sm px-2 py-1 text-xs ${cls} whitespace-nowrap`}>{icon} {s.replace("_", " ")}</span>;
+      },
+    },
+    { key: "created_at", label: "Updated" },
   ];
 
   if (isLoading) {
@@ -165,9 +173,10 @@ export default function KycPage() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <KPICard title="Total" value={formatNumber(stats.total ?? total)} icon="✓" />
-          <KPICard title="Pending" value={formatNumber(stats.pending ?? 0)} icon="⏳" />
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+          <KPICard title="Total Users" value={formatNumber(stats.total ?? total)} icon="👥" />
+          <KPICard title="Not Started/Pending" value={formatNumber(stats.not_started ?? stats.pending ?? 0)} icon="⏳" />
+          <KPICard title="Processing" value={formatNumber(stats.processing ?? 0)} icon="🔄" />
           <KPICard title="Approved" value={formatNumber(stats.approved ?? 0)} icon="✓" />
           <KPICard title="Rejected" value={formatNumber(stats.rejected ?? 0)} icon="✗" />
         </div>
@@ -186,7 +195,8 @@ export default function KycPage() {
           </div>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <option value="">All Status</option>
-            <option value="pending">Pending</option>
+            <option value="not_started">Not Started/Pending</option>
+            <option value="processing">Processing</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
           </Select>

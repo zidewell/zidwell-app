@@ -10,7 +10,7 @@ import { sendPinResetEmail } from "@/lib/email/pin-reset";
 import {
   sendWithdrawalEmail,
   generateTransferReceipt,
-} from "../webhook/helpers/email-helpers";
+} from "../../webhook/helpers/email-helpers";
 import {
   calculateFees,
   checkTransferLimits,
@@ -117,8 +117,7 @@ export async function POST(req: NextRequest) {
     if (access.activationRequired && !access.activationPaid) {
       const response = NextResponse.json(
         {
-          message:
-            "Activate your business account first. Deposit ₦2,000 or more to your virtual account — ₦1,000 is deducted as a one-time activation fee.",
+          message: `Activate your business account first. Deposit ₦${access.activationMinDeposit.toLocaleString()} or more to your virtual account — ₦${access.activationFee.toLocaleString()} is deducted as a one-time activation fee.`,
           code: "ACTIVATION_REQUIRED",
           activationRequired: true,
           activationFee: access.activationFee,

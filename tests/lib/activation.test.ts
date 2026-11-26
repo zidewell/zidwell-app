@@ -125,12 +125,23 @@ describe("business activation", () => {
   });
 
   describe("activationRequired predicate", () => {
-    it("only targets new, CAC-verified registered business accounts that have not paid", () => {
+    it("targets CAC-verified registered business accounts in new/existing cohorts that have not paid", () => {
       expect(activationRequired(state.user, state.business)).toBe(true);
-      expect(activationRequired({ ...state.user, kyc_cohort: "existing" }, state.business)).toBe(false);
-      expect(activationRequired({ ...state.user, purpose: "personal" }, state.business)).toBe(false);
-      expect(activationRequired({ ...state.user, is_business_registered: false }, state.business)).toBe(false);
-      expect(activationRequired({ ...state.user, activation_paid: true }, state.business)).toBe(false);
+      expect(
+        activationRequired({ ...state.user, kyc_cohort: "existing" }, state.business),
+      ).toBe(true);
+      expect(activationRequired({ ...state.user, purpose: "personal" }, state.business)).toBe(
+        false,
+      );
+      expect(
+        activationRequired(
+          { ...state.user, is_business_registered: false },
+          state.business,
+        ),
+      ).toBe(false);
+      expect(
+        activationRequired({ ...state.user, activation_paid: true }, state.business),
+      ).toBe(false);
       expect(activationRequired(state.user, { cac_verified: false })).toBe(false);
       expect(activationRequired(state.user, null)).toBe(false);
     });
@@ -173,7 +184,7 @@ describe("business activation", () => {
     });
   });
 
-  it("ignores deposits below the gross ₦2,000 threshold", async () => {
+  it("ignores deposits below the cohort activation threshold", async () => {
     const result = await processActivation({
       userId: "u1",
       depositAmount: 1999,
@@ -182,25 +193,39 @@ describe("business activation", () => {
     expect(result.ok).toBe(true);
     expect(result.activated).toBe(false);
     expect(result.reason).toMatch(/below/i);
-    expect(db.from).not.toHaveBeenCalled();
     expect(calls.rpc).toHaveLength(0);
   });
 
-  it("never charges an existing user again", async () => {
+  it("charges existing cohort users ₦500 with a ₦1,500 minimum deposit", async () => {
     state.user.kyc_cohort = "existing";
+    state.user.wallet_balance = 1450;
+    state.fresh.wallet_balance = 1450;
+    db.rpc = vi.fn(async (name: string, params: Record<string, any>) => {
+      calls.rpc.push({ name, params });
+      return { data: 950, error: null };
+    });
 
     const result = await processActivation({
       userId: "u1",
-      depositAmount: ACTIVATION_MIN_FUNDING,
+      depositAmount: 1500,
+      nombaTxId: "NOMBA_EXISTING",
     });
 
     expect(result.ok).toBe(true);
-    expect(result.activated).toBe(false);
-    expect(result.reason).toMatch(/not required/i);
-    expect(calls.rpc).toHaveLength(0);
-    expect(
-      calls.updates.some((c) => c.payload.activation_reference !== undefined),
-    ).toBe(false);
+    expect(result.activated).toBe(true);
+    expect(result.feeCharged).toBe(500);
+    expect(calls.rpc[0].params.p_amount).toBe(-500);
+    const feeTx = calls.inserts.find((c) => c.table === "transactions");
+    expect(feeTx?.payload).toMatchObject({
+      amount: 500,
+      gross_amount: 500,
+      net_amount: 500,
+    });
+    expect(feeTx?.payload.metadata).toMatchObject({
+      activation_fee: 500,
+      activation_min_funding: 1500,
+      activation_cohort: "existing",
+    });
   });
 
   it("defers the fee until CAC is verified", async () => {

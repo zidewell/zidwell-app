@@ -8,11 +8,7 @@
 //   ("existing" = users.kyc_cohort = 'existing', set once by the migration)
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { kycMode } from "@/lib/kyc/mode";
-import {
-  activationRequired,
-  ACTIVATION_FEE,
-  ACTIVATION_MIN_FUNDING,
-} from "@/lib/activation";
+import { activationRequired, getActivationTerms } from "@/lib/activation";
 
 // Profile collection is split into real, individually-saved verification steps,
 // exactly like identity / PIN / CAC. Each step is persisted as soon as the user
@@ -137,6 +133,7 @@ export async function getKycStatus(userId: string) {
   const complete = order.every((k) => steps[k] === "done" || steps[k] === "skipped");
 
   const actRequired = activationRequired(u, biz);
+  const activationTerms = getActivationTerms(u);
 
   return {
     steps,
@@ -150,8 +147,8 @@ export async function getKycStatus(userId: string) {
     // ─── NEW ───
     activationRequired: actRequired,
     activationPaid: u?.activation_paid === true,
-    activationFee: ACTIVATION_FEE,
-    activationMinDeposit: ACTIVATION_MIN_FUNDING,
+    activationFee: activationTerms.fee,
+    activationMinDeposit: activationTerms.minFunding,
   };
 }
 

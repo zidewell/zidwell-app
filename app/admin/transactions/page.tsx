@@ -81,6 +81,16 @@ export default function TransactionsPage() {
   };
 
   const columns: AdminTableColumn[] = [
+    {
+      key: "user",
+      label: "User",
+      render: (_v, row) => (
+        <div className="flex flex-col min-w-[180px]">
+          <span className="font-medium text-(--text-primary) truncate">{row.user_full_name || "—"}</span>
+          <span className="text-xs text-(--text-secondary) truncate">{row.user_email || "—"}</span>
+        </div>
+      ),
+    },
     { key: "reference", label: "Reference" },
     {
       key: "type",

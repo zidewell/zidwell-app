@@ -2,8 +2,7 @@
 "use client";
 import NombaRangeSection from "./range-section";
 import { useCallback, useEffect, useState } from "react";
-import AdminSideBar from "@/app/components/admin-components/AdminSideBar";
-import AdminHeader from "@/app/components/admin-components/AdminHeader";
+import AdminLayout from "@/app/components/admin-components/layout";
 import { downloadTransactionReceipt } from "@/lib/generate-admin-receipt"; 
 
 type NombaStatus = {
@@ -125,13 +124,8 @@ export default function NombaAdminPage() {
     String(tx?.status ?? "").toUpperCase() === "SUCCESS";
 
   return (
-    <div className="flex min-h-screen bg-(--bg-primary)">
-      <AdminSideBar />
-
-      <div className="flex-1 min-w-0 flex flex-col">
-        <AdminHeader />
-
-        <main className="flex-1 px-6 py-6 space-y-8 overflow-y-auto">
+    <AdminLayout>
+      <div className="p-4 sm:p-6 space-y-6 sm:space-y-8">
           <header>
             <h2 className="text-2xl font-bold font-(--font-space-grotesk) text-(--text-primary)">
               Nomba Transactions
@@ -485,9 +479,8 @@ export default function NombaAdminPage() {
               </div>
             )}
           </section>
-        </main>
       </div>
-    </div>
+    </AdminLayout>
   );
 }
 

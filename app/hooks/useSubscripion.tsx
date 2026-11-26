@@ -4,7 +4,6 @@
 import { useUserContextData } from "../context/userData";
 import { useCallback, useEffect, useMemo } from "react";
 import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
-import useSWR from "swr";
 
 // Real Zidwell tiers. "starter" IS the free plan — it's the default
 // tier a user lands on and it has zero cost. "free" exists only as a
@@ -26,15 +25,6 @@ const TIER_DISPLAY_NAME: Record<SubscriptionTier, string> = {
   starter: "Free",
   sme: "SME",
   enterprise: "Enterprise",
-};
-
-// Fetcher for SWR
-const fetcher = async (url: string) => {
-  const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error("Failed to fetch subscription data");
-  }
-  return response.json();
 };
 
 /**
@@ -69,28 +59,9 @@ export const useSubscription = () => {
     userData,
   } = useUserContextData();
 
-  // Stable Supabase client across renders
+  // Stable Supabase client across renders. The subscription payload itself is
+  // owned by UserContext; this client is only used for realtime invalidation.
   const supabase = useMemo(() => createClientComponentClient(), []);
-
-  // SWR cache key
-  const subscriptionCacheKey = userData?.id
-    ? `/api/subscription?userId=${userData.id}`
-    : null;
-
-  const {
-    data: cachedSubscription,
-    mutate: mutateSubscription,
-    isLoading: swrLoading,
-    isValidating,
-  } = useSWR(subscriptionCacheKey, fetcher, {
-    revalidateOnFocus: false,
-    revalidateOnReconnect: false,
-    dedupingInterval: 1000,
-    fallbackData: subscription ?? undefined,
-    onError: (error) => {
-      console.error("SWR subscription fetch error:", error);
-    },
-  });
 
   // Realtime subscription sync
   useEffect(() => {
@@ -116,8 +87,8 @@ export const useSubscription = () => {
           filter: `user_id=eq.${userData.id}`,
         },
         () => {
-          mutateSubscription();
-          contextRefresh();
+          // One refresh path — UserContext owns the single subscription fetch.
+          void contextRefresh();
         },
       )
       .subscribe();
@@ -125,14 +96,13 @@ export const useSubscription = () => {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userData?.id, mutateSubscription, contextRefresh, supabase]);
+  }, [userData?.id, contextRefresh, supabase]);
 
   // ─── Current tier / status (normalized) ───
-  const rawTier = cachedSubscription?.tier || subscription?.tier;
+  const rawTier = subscription?.tier;
   const currentTier: SubscriptionTier = normalizeTier(rawTier);
 
-  const currentStatus =
-    cachedSubscription?.status || subscription?.status || "active";
+  const currentStatus = subscription?.status || "active";
 
   // ─── Tier hierarchy check ───
   const hasRequiredTier = useCallback(
@@ -273,17 +243,8 @@ export const useSubscription = () => {
 
   // ─── Refresh helper ───
   const refreshAll = useCallback(async () => {
-    try {
-      await mutateSubscription(undefined, { revalidate: true });
-    } catch (err) {
-      console.error("[useSubscription] SWR revalidate failed:", err);
-    }
-    try {
-      await contextRefresh();
-    } catch (err) {
-      console.error("[useSubscription] context refresh failed:", err);
-    }
-  }, [mutateSubscription, contextRefresh]);
+    await contextRefresh();
+  }, [contextRefresh]);
 
   // ─── Tier boolean flags ───
   const isFree = currentTier === "free" || currentTier === "starter";
@@ -358,7 +319,7 @@ export const useSubscription = () => {
   }, [isEnterprise, isSME, isStarter]);
 
   // ─── Expiry info ───
-  const expiresAt = cachedSubscription?.expiresAt || subscription?.expiresAt;
+  const expiresAt = subscription?.expiresAt;
   const daysRemaining = expiresAt
     ? Math.ceil(
         (new Date(expiresAt).getTime() - new Date().getTime()) /
@@ -366,12 +327,10 @@ export const useSubscription = () => {
       )
     : null;
 
-  const loading = !cachedSubscription && (swrLoading || subscriptionLoading);
-
   return {
-    subscription: cachedSubscription || subscription,
-    loading,
-    isValidating,
+    subscription,
+    loading: subscriptionLoading,
+    isValidating: subscriptionLoading,
     refetch: refreshAll,
     refreshSubscription: refreshAll,
 

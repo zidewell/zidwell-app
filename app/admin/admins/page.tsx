@@ -35,6 +35,10 @@ export default function AdminsPage() {
     dedupingInterval: 2000,
     keepPreviousData: true,
   });
+  const errorMessage =
+    (error as any)?.status === 403
+      ? "You don't have permission to view admin management."
+      : "Failed to load admins ❌";
 
   useEffect(() => {
     setPage(1);
@@ -103,7 +107,10 @@ export default function AdminsPage() {
   if (error) {
     return (
       <AdminLayout>
-        <div className="p-6 text-destructive">Failed to load admins ❌</div>
+        <div className="p-6 space-y-3">
+          <div className="text-destructive font-medium">{errorMessage}</div>
+          <div className="text-sm text-(--text-secondary)">If you need access, ask a super admin to grant the required admin role/permission.</div>
+        </div>
       </AdminLayout>
     );
   }

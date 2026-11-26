@@ -227,25 +227,35 @@ const CreateInvoice = ({ onInvoiceCreated }: CreateInvoiceProps) => {
     const fetchData = async () => {
       if (!userData?.id) return;
       try {
-        const usageRes = await fetch("/api/user/usage");
+        const [usageRes, detailsRes] = await Promise.all([
+          fetch("/api/user/usage"),
+          fetch("/api/get-wallet-account-details", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: userData.id }),
+          }),
+        ]);
+
         if (usageRes.ok) {
           const data = await usageRes.json();
           setInvoiceUsage({
-            used: data.invoices.used || 0,
-            limit: data.invoices.limit,
-            remaining: data.invoices.remaining,
+            used: data.invoices?.used ?? 0,
+            limit: data.invoices?.limit ?? (hasUnlimitedInvoices ? "unlimited" : starterInvoiceLimit),
+            remaining:
+              data.invoices?.remaining ??
+              (hasUnlimitedInvoices ? "unlimited" : starterInvoiceLimit),
             hasAccess: true,
             isChecking: false,
-            canCreate: data.invoices.canCreate,
+            canCreate: data.invoices?.canCreate ?? true,
           });
+        } else {
+          setInvoiceUsage((prev) => ({ ...prev, isChecking: false }));
         }
-        const detailsRes = await fetch("/api/get-wallet-account-details", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: userData.id }),
-        });
-        const data = await detailsRes.json();
-        setDetails(data);
+
+        if (detailsRes.ok) {
+          const data = await detailsRes.json();
+          setDetails(data);
+        }
       } catch (error) {
         console.error("Error fetching data:", error);
         setInvoiceUsage((prev) => ({ ...prev, isChecking: false }));
@@ -801,7 +811,16 @@ const CreateInvoice = ({ onInvoiceCreated }: CreateInvoiceProps) => {
         const usageRes = await fetch("/api/user/usage");
         if (usageRes.ok) {
           const data = await usageRes.json();
-          setInvoiceUsage(data.invoices);
+          setInvoiceUsage({
+            used: data.invoices?.used ?? 0,
+            limit: data.invoices?.limit ?? (hasUnlimitedInvoices ? "unlimited" : starterInvoiceLimit),
+            remaining:
+              data.invoices?.remaining ??
+              (hasUnlimitedInvoices ? "unlimited" : starterInvoiceLimit),
+            hasAccess: true,
+            isChecking: false,
+            canCreate: data.invoices?.canCreate ?? true,
+          });
         }
 
         if (form.allowMultiplePayments && result.invoiceId) {

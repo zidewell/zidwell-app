@@ -232,21 +232,27 @@ async function getCachedSummaryData(rangeParam: string): Promise<any> {
   const rangeDates = parseRangeToDates(rangeParam);
 
   // ─── Transactions ───────────────────────────
-  let txQuery = supabaseAdmin
-    .from("transactions")
-    .select(
-      "id, amount, type, status, created_at, description, fee, total_deduction, external_response, user_id"
-    )
-    .order("created_at", { ascending: false });
-
-  if (rangeDates) {
-    txQuery = txQuery
-      .gte("created_at", rangeDates.start)
-      .lte("created_at", rangeDates.end);
+  const txSelect = "id, amount, type, status, created_at, description, fee, total_deduction, external_response, user_id";
+  const txPageSize = 1000;
+  let txFrom = 0;
+  let transactions: any[] = [];
+  let totalTransactionsCount: number | null = null;
+  while (true) {
+    let txQuery = supabaseAdmin
+      .from("transactions")
+      .select(txSelect, { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(txFrom, txFrom + txPageSize - 1);
+    if (rangeDates) txQuery = txQuery.gte("created_at", rangeDates.start).lte("created_at", rangeDates.end);
+    const { data: txPage, error: txErr, count } = await txQuery;
+    if (txErr) throw txErr;
+    if (typeof count === "number") totalTransactionsCount = count;
+    const rows = txPage || [];
+    transactions = transactions.concat(rows);
+    if (rows.length < txPageSize) break;
+    txFrom += txPageSize;
+    if (txFrom > 100000) break;
   }
-
-  const { data: transactionsData } = await txQuery;
-  const transactions = transactionsData || [];
 
   const INFLOW_TYPES = [
     "deposit",
@@ -279,7 +285,7 @@ async function getCachedSummaryData(rangeParam: string): Promise<any> {
     "fee",
   ];
 
-  const totalTransactions = transactions.length;
+  const totalTransactions = totalTransactionsCount ?? transactions.length;
 
   const successfulTransactions = transactions.filter(
     (t: any) => t.status === "success"

@@ -76,7 +76,7 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export default function AdminSideBar() {
+export default function AdminSideBar({ mobileOpen = false, onMobileClose }: { mobileOpen?: boolean; onMobileClose?: () => void }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
 
@@ -108,10 +108,10 @@ export default function AdminSideBar() {
   };
 
   return (
-    <aside
-      className={`hidden md:flex flex-col shrink-0 transition-all duration-200 ${
-        collapsed ? "w-[72px]" : "w-[248px]"
-      }`}
+    <>
+      {mobileOpen && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={onMobileClose} aria-hidden="true" />}
+      <aside
+        className={`fixed md:static inset-y-0 left-0 z-50 md:z-auto flex flex-col shrink-0 transition-transform duration-200 md:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"} ${collapsed ? "w-[72px]" : "w-[248px]"}`}
       style={{
         background: "linear-gradient(180deg, #0a0a0a 0%, #111111 100%)",
         borderRight: "1px solid rgba(253, 192, 32, 0.12)",
@@ -127,7 +127,7 @@ export default function AdminSideBar() {
         style={{ borderBottom: "1px solid rgba(253, 192, 32, 0.12)" }}
       >
         {!collapsed && (
-          <Link href="/admin" className="flex items-center gap-2.5 min-w-0">
+          <Link href="/admin" className="flex items-center gap-2.5 min-w-0" onClick={onMobileClose}>
             <span
               className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
               style={{
@@ -195,6 +195,7 @@ export default function AdminSideBar() {
               href={item.href}
               title={collapsed ? item.label : undefined}
               aria-current={active ? "page" : undefined}
+              onClick={onMobileClose}
               className={`group relative flex items-center gap-3 rounded-lg transition-all duration-150 ${
                 collapsed ? "justify-center px-3 py-2.5" : "px-3 py-2.5"
               }`}
@@ -328,6 +329,7 @@ export default function AdminSideBar() {
           </div>
         )}
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

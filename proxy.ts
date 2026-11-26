@@ -13,6 +13,11 @@ import {
 } from "@/lib/supabase-admin";
 import { getKycAccess } from "@/lib/kyc/access";
 import { isKycRequiredRoute } from "@/lib/kyc/routes";
+import {
+  clearAuthCookies,
+  setAuthTokenCookies,
+} from "@/lib/session-cookies";
+import { dedupeRefresh, refreshTokenKey } from "@/lib/refresh-dedupe";
 
 export const TIER_HIERARCHY = [
   "free",
@@ -189,64 +194,6 @@ function shouldBypassAuth(pathname: string): boolean {
   return false;
 }
 
-const AUTH_COOKIE_NAMES = [
-  "sb-access-token",
-  "sb-refresh-token",
-  "sb-client-session",
-  "sb-login-time",
-  "sb-user-data",
-  "verified",
-  "sb-session-risk",
-  "sb-session-id",
-  "payment_processed",
-];
-
-function clearAuthCookies(response: NextResponse) {
-  AUTH_COOKIE_NAMES.forEach((name) => {
-    response.cookies.set(name, "", {
-      path: "/",
-      maxAge: 0,
-      expires: new Date(0),
-    });
-  });
-}
-
-function setAuthCookies(
-  response: NextResponse,
-  accessToken: string,
-  refreshToken: string,
-) {
-  const secure = process.env.NODE_ENV === "production";
-  const maxAge = 60 * 60 * 24 * 7;
-  // Share the session across zidwell.com and store.zidwell.com
-  const domain = secure ? ".zidwell.com" : undefined;
-
-  response.cookies.set("sb-access-token", accessToken, {
-    httpOnly: true,
-    secure,
-    sameSite: "lax",
-    path: "/",
-    maxAge,
-    domain,
-  });
-  response.cookies.set("sb-refresh-token", refreshToken, {
-    httpOnly: true,
-    secure,
-    sameSite: "lax",
-    path: "/",
-    maxAge,
-    domain,
-  });
-  response.cookies.set("sb-client-session", "true", {
-    httpOnly: false,
-    secure,
-    sameSite: "lax",
-    path: "/",
-    maxAge,
-    domain,
-  });
-}
-
 function redirectToLogin(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const fullUrl = `${pathname}${search}`;
@@ -330,29 +277,50 @@ async function validateOrRefresh(
   }
 
   if (refreshToken) {
-    try {
-      const { data, error } = await supabase.auth.refreshSession({
-        refresh_token: refreshToken,
-      });
+    type RefreshOutcome =
+      | {
+          ok: true;
+          user: User;
+          newTokens: { access: string; refresh: string };
+        }
+      | { ok: false; error: any };
 
-      if (!error && data.session && data.user) {
-        return {
-          status: "valid",
-          user: data.user,
-          newTokens: {
-            access: data.session.access_token,
-            refresh: data.session.refresh_token!,
-          },
-        };
-      }
+    // Multiple protected requests can arrive together with the same expired
+    // access cookie. Refresh once so a rotated refresh token is not consumed
+    // by a racing request.
+    const outcome = await dedupeRefresh(
+      refreshTokenKey(refreshToken),
+      async (): Promise<RefreshOutcome> => {
+        try {
+          const { data, error } = await supabase.auth.refreshSession({
+            refresh_token: refreshToken,
+          });
 
-      if (error && isNetworkError(error)) {
-        return { status: "unavailable" };
-      }
-    } catch (err: any) {
-      if (isNetworkError(err)) {
-        return { status: "unavailable" };
-      }
+          if (error || !data.session || !data.user) {
+            return { ok: false, error };
+          }
+
+          return {
+            ok: true,
+            user: data.user,
+            newTokens: {
+              access: data.session.access_token,
+              refresh: data.session.refresh_token!,
+            },
+          };
+        } catch (err) {
+          return { ok: false, error: err };
+        }
+      },
+    );
+
+    if (outcome.ok) {
+      return { status: "valid", user: outcome.user, newTokens: outcome.newTokens };
+    }
+
+    const refreshError = "error" in outcome ? outcome.error : undefined;
+    if (refreshError && isNetworkError(refreshError)) {
+      return { status: "unavailable" };
     }
   }
 
@@ -454,20 +422,33 @@ export async function proxy(req: NextRequest) {
 
   const { user } = validation;
 
+  // A refresh rotates the refresh token. If we don't attach the new pair to
+  // every possible response — including redirects — the next request presents
+  // an already-used token and looks logged out.
+  const withRefreshedCookies = <T extends NextResponse>(res: T): T => {
+    if (validation.newTokens) {
+      setAuthTokenCookies(res, {
+        accessToken: validation.newTokens.access,
+        refreshToken: validation.newTokens.refresh,
+      });
+    }
+    return res;
+  };
+
   let userDetails: UserDetails | null = null;
   try {
     userDetails = await getUserWithDetails(user.id);
   } catch (err: any) {
     console.error("❌ proxy: getUserWithDetails failed:", err);
     if (isNetworkError(err)) {
-      return NextResponse.next();
+      return withRefreshedCookies(NextResponse.next());
     }
     return redirectToLogin(req);
   }
 
   if (!userDetails) {
     console.warn("⚠️ Could not load user details — allowing request through");
-    return NextResponse.next();
+    return withRefreshedCookies(NextResponse.next());
   }
 
   if (userDetails.is_blocked) {
@@ -476,17 +457,7 @@ export async function proxy(req: NextRequest) {
     return res;
   }
 
-  const buildResponse = () => {
-    const res = NextResponse.next();
-    if (validation.newTokens) {
-      setAuthCookies(
-        res,
-        validation.newTokens.access,
-        validation.newTokens.refresh,
-      );
-    }
-    return res;
-  };
+  const buildResponse = () => withRefreshedCookies(NextResponse.next());
 
   // ── Store ownership check ──
   if (requiresStoreOwnership(currentPath)) {
@@ -511,7 +482,7 @@ export async function proxy(req: NextRequest) {
           "You need to create a store to access this page",
           { httpOnly: true, maxAge: 5, path: "/", sameSite: "lax" },
         );
-        return res;
+        return withRefreshedCookies(res);
       }
 
       if (store.is_active !== true || store.activation_paid !== true) {
@@ -523,7 +494,7 @@ export async function proxy(req: NextRequest) {
           "Please activate your store",
           { httpOnly: false, maxAge: 5, path: "/", sameSite: "lax" },
         );
-        return res;
+        return withRefreshedCookies(res);
       }
     } catch (err: any) {
       console.error("❌ proxy: store check failed:", err);
@@ -538,7 +509,7 @@ export async function proxy(req: NextRequest) {
         "You need to create a store to access this page",
         { httpOnly: true, maxAge: 5, path: "/", sameSite: "lax" },
       );
-      return res;
+      return withRefreshedCookies(res);
     }
   }
 
@@ -554,20 +525,13 @@ export async function proxy(req: NextRequest) {
       const verificationUrl = new URL("/verification", req.url);
       verificationUrl.searchParams.set("redirect", originalPath);
       const res = NextResponse.redirect(verificationUrl);
-      if (validation.newTokens) {
-        setAuthCookies(
-          res,
-          validation.newTokens.access,
-          validation.newTokens.refresh,
-        );
-      }
       res.cookies.set("verification_message", access.message, {
         httpOnly: true,
         maxAge: 5,
         path: "/",
         sameSite: "lax",
       });
-      return res;
+      return withRefreshedCookies(res);
     }
   }
 
@@ -587,7 +551,7 @@ export async function proxy(req: NextRequest) {
       `This feature requires the ${requiredTier} plan`,
       { httpOnly: true, maxAge: 5, path: "/", sameSite: "lax" },
     );
-    return res;
+    return withRefreshedCookies(res);
   }
 
   // ── Admin check ──
@@ -599,7 +563,9 @@ export async function proxy(req: NextRequest) {
       !userDetails.admin_role ||
       !allowedAdminRoles.has(userDetails.admin_role)
     ) {
-      return NextResponse.redirect(new URL("/dashboard", req.url));
+      return withRefreshedCookies(
+        NextResponse.redirect(new URL("/dashboard", req.url)),
+      );
     }
   }
 

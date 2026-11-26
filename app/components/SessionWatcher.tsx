@@ -26,7 +26,6 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/payment-page\/status/,
   /^\/payment\/callback/,
   /^\/payment-page-success/,
-  /^\/admin(\/.*)?$/, // ← Skip SessionWatcher on admin routes entirely
 ];
 
 const ACTIVITY_EVENTS = [

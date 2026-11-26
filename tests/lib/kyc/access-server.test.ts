@@ -93,6 +93,37 @@ describe("getKycAccess — server truth for verified-only access", () => {
     expect(status.activationRequired).toBe(false);
   });
 
+  it("requires existing CAC-verified business users to pay ₦500 activation", async () => {
+    mockDb(
+      {
+        kyc_cohort: "existing",
+        bvn_verification: "verified",
+        region: "nigeria",
+        purpose: "business",
+        heard_from: "friend",
+        identity_verified: true,
+        verification_status: "verified",
+        is_business_registered: true,
+        activation_paid: false,
+        has_business_account_pro: true,
+      },
+      {
+        cac_verified: true,
+        verification_status: "verified",
+        business_type: "retail",
+        team_size: "1-10",
+        is_registered: true,
+        business_name: "Zidwell Existing Ltd",
+      },
+    );
+
+    const status = await getKycStatus("u1");
+    expect(status.activationRequired).toBe(true);
+    expect(status.activationPaid).toBe(false);
+    expect(status.activationFee).toBe(500);
+    expect(status.activationMinDeposit).toBe(1500);
+  });
+
   it("verifies a fully onboarded new personal user", async () => {
     mockDb(completePersonal);
 

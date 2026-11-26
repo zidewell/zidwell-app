@@ -1,8 +1,38 @@
 // lib/activation.ts
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
-export const ACTIVATION_FEE = 1000;
-export const ACTIVATION_MIN_FUNDING = 2000;
+export const ACTIVATION_FEE_NEW = 1000;
+export const ACTIVATION_MIN_FUNDING_NEW = 2000;
+export const ACTIVATION_FEE_EXISTING = 500;
+export const ACTIVATION_MIN_FUNDING_EXISTING = 1500;
+
+// Backward-compatible defaults (new cohort).
+export const ACTIVATION_FEE = ACTIVATION_FEE_NEW;
+export const ACTIVATION_MIN_FUNDING = ACTIVATION_MIN_FUNDING_NEW;
+
+export type ActivationTerms = {
+  fee: number;
+  minFunding: number;
+  cohort: "new" | "existing";
+};
+
+export function getActivationTerms(user: {
+  kyc_cohort?: string | null;
+} | null | undefined): ActivationTerms {
+  if (user?.kyc_cohort === "existing") {
+    return {
+      fee: ACTIVATION_FEE_EXISTING,
+      minFunding: ACTIVATION_MIN_FUNDING_EXISTING,
+      cohort: "existing",
+    };
+  }
+
+  return {
+    fee: ACTIVATION_FEE_NEW,
+    minFunding: ACTIVATION_MIN_FUNDING_NEW,
+    cohort: "new",
+  };
+}
 
 export interface ActivationResult {
   ok: boolean;
@@ -17,10 +47,9 @@ const debug = (label: string, data?: any) =>
   console.log(`[activation] ${label}`, data ?? "");
 
 /**
- * Predicate — is this user in scope for the ₦1,000 activation fee?
- * Only NEW, CAC-verified registered business users. Existing users
- * (kyc_cohort='existing') are grandfathered in, and unregistered businesses
- * (is_business_registered=false) are exempt.
+ * Predicate — is this user in scope for a one-time business activation fee?
+ * CAC-verified registered business users in new/existing cohorts who haven't paid.
+ * New cohort: ₦1,000 (>= ₦2,000 deposit). Existing cohort: ₦500 (>= ₦1,500 deposit).
  */
 export function activationRequired(
   user: {
@@ -31,10 +60,13 @@ export function activationRequired(
   },
   business?: { cac_verified?: boolean | null } | null,
 ): boolean {
+  const cohort = user?.kyc_cohort;
+  const eligibleCohort = cohort === "new" || cohort === "existing";
+
   return (
     user?.purpose === "business" &&
     user?.is_business_registered === true &&
-    user?.kyc_cohort === "new" &&
+    eligibleCohort &&
     user?.activation_paid !== true &&
     business?.cac_verified === true
   );
@@ -52,13 +84,14 @@ async function reconcileStuckActivation(
   userId: string,
   activationReference: string | null | undefined,
   walletBalance: unknown,
+  terms: ActivationTerms,
 ): Promise<ActivationResult | null> {
   if (!activationReference) return null;
 
   const feeReference = `ACT-${activationReference}`;
   const { data: feeTx, error: feeErr } = await supabase
     .from("transactions")
-    .select("id, status, reference")
+    .select("id, status, reference, amount")
     .eq("user_id", userId)
     .eq("type", "activation_fee")
     .eq("reference", feeReference)
@@ -90,6 +123,7 @@ async function reconcileStuckActivation(
   }
 
   let finalBalance = Number(walletBalance);
+  const feeAmount = Number(feeTx.amount) > 0 ? Number(feeTx.amount) : terms.fee;
 
   if (feeTx.status !== "success") {
     // Replay the idempotent debit against the same transaction id.
@@ -97,7 +131,7 @@ async function reconcileStuckActivation(
       "mutate_wallet_balance",
       {
         p_user_id: userId,
-        p_amount: -ACTIVATION_FEE,
+        p_amount: -feeAmount,
         p_transaction_id: feeTx.id,
         p_reason: "business_activation_fee",
         p_idempotency_key: `activation_fee_${userId}`,
@@ -146,23 +180,17 @@ async function reconcileStuckActivation(
     ok: true,
     activated: true,
     newBalance: finalBalance,
-    feeCharged: ACTIVATION_FEE,
+    feeCharged: feeAmount,
     reason: "Activation fee was already charged; activation finalized.",
   };
 }
 
 /**
- * Charge the ₦1,000 activation fee.
+ * Charge the one-time business activation fee.
  *
- * Triggered when a qualifying deposit (≥ ACTIVATION_MIN_FUNDING) lands.
- * Idempotent via an atomic claim on users.activation_reference:
- * the first caller flips it from NULL → nombaTxId; every later caller
- * sees a non-NULL value and exits without touching the wallet.
- *
- * Uses mutate_wallet_balance (6-param, freeze-aware, row-locked) so:
- *   - concurrent calls can't double-debit
- *   - wallet_frozen blocks the debit (admin can halt a user mid-flow)
- *   - balance_before/after are written atomically on the tx row
+ * Triggered when a qualifying deposit lands (>= cohort min funding).
+ * Existing cohort: ₦500 / ₦1,500 min. New cohort: ₦1,000 / ₦2,000 min.
+ * Idempotent via an atomic claim on users.activation_reference.
  */
 export async function processActivation(params: {
   userId: string;
@@ -181,19 +209,6 @@ export async function processActivation(params: {
     nombaTxId: params.nombaTxId,
   });
 
-  // ─── 1. Threshold on the DEPOSIT amount, not the balance ───
-  if (Number(params.depositAmount) < ACTIVATION_MIN_FUNDING) {
-    debug("Deposit below activation minimum", {
-      depositAmount: params.depositAmount,
-      minimum: ACTIVATION_MIN_FUNDING,
-    });
-    return {
-      ok: true,
-      activated: false,
-      reason: `Deposit was below the ₦${ACTIVATION_MIN_FUNDING.toLocaleString()} activation threshold.`,
-    };
-  }
-
   // ─── 2. Load user + check predicate ───
   const { data: user, error: userErr } = await supabase
     .from("users")
@@ -206,6 +221,22 @@ export async function processActivation(params: {
   if (userErr || !user) {
     debug("User not found", userErr);
     return { ok: false, reason: "User not found" };
+  }
+
+  const terms = getActivationTerms(user);
+
+  // ─── 1. Threshold on the DEPOSIT amount, not the balance ───
+  if (Number(params.depositAmount) < terms.minFunding) {
+    debug("Deposit below activation minimum", {
+      depositAmount: params.depositAmount,
+      minimum: terms.minFunding,
+      cohort: terms.cohort,
+    });
+    return {
+      ok: true,
+      activated: false,
+      reason: `Deposit was below the ₦${terms.minFunding.toLocaleString()} activation threshold.`,
+    };
   }
 
   if (user.activation_paid) {
@@ -225,6 +256,7 @@ export async function processActivation(params: {
     params.userId,
     user.activation_reference,
     user.wallet_balance,
+    terms,
   );
   if (reconciled) return reconciled;
 
@@ -292,7 +324,7 @@ export async function processActivation(params: {
 
   const balanceNow = Number(fresh?.wallet_balance ?? 0);
 
-  if (balanceNow < ACTIVATION_FEE) {
+  if (balanceNow < terms.fee) {
     // Can't charge — release the claim so a later deposit can retry
     await supabase
       .from("users")
@@ -301,12 +333,13 @@ export async function processActivation(params: {
       .eq("activation_reference", claimToken);
     debug("Insufficient balance after inflow fee — released claim", {
       balanceNow,
-      fee: ACTIVATION_FEE,
+      fee: terms.fee,
+      cohort: terms.cohort,
     });
     return {
       ok: true,
       activated: false,
-      reason: `Your wallet balance after fees is ₦${balanceNow.toLocaleString()}, which is below the ₦${ACTIVATION_FEE.toLocaleString()} activation fee. Please deposit a bit more.`,
+      reason: `Your wallet balance after fees is ₦${balanceNow.toLocaleString()}, which is below the ₦${terms.fee.toLocaleString()} activation fee. Please deposit a bit more.`,
     };
   }
 
@@ -318,10 +351,10 @@ export async function processActivation(params: {
     .insert({
       user_id: params.userId,
       type: "activation_fee",
-      amount: ACTIVATION_FEE,
+      amount: terms.fee,
       fee: 0,
-      net_amount: ACTIVATION_FEE,
-      gross_amount: ACTIVATION_FEE,
+      net_amount: terms.fee,
+      gross_amount: terms.fee,
       status: "pending",
       reference: activationRef,
       narration: "Account activation fee",
@@ -333,6 +366,9 @@ export async function processActivation(params: {
         nomba_transaction_id: params.nombaTxId || null,
         deposit_tx_id: params.depositTxId || null,
         deposit_amount: params.depositAmount,
+        activation_fee: terms.fee,
+        activation_min_funding: terms.minFunding,
+        activation_cohort: terms.cohort,
         inflow_reference: params.inflowReference || null,
         inflow_channel: params.inflowChannel || "virtual_account",
         inflow_sender: params.inflowSender || null,
@@ -356,7 +392,7 @@ export async function processActivation(params: {
     "mutate_wallet_balance",
     {
       p_user_id: params.userId,
-      p_amount: -ACTIVATION_FEE,
+      p_amount: -terms.fee,
       p_transaction_id: actTx.id,
       p_reason: "business_activation_fee",
       p_idempotency_key: `activation_fee_${params.userId}`,
@@ -422,12 +458,14 @@ export async function processActivation(params: {
   debug("Activation successful", {
     newBalance,
     activationRef,
+    fee: terms.fee,
+    cohort: terms.cohort,
   });
 
   return {
     ok: true,
     activated: true,
     newBalance: Number(newBalance),
-    feeCharged: ACTIVATION_FEE,
+    feeCharged: terms.fee,
   };
 }

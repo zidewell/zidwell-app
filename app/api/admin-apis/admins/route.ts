@@ -26,24 +26,16 @@ export async function GET(request: NextRequest) {
 
     const clientInfo = getClientInfo(request.headers);
 
-    // Only super_admin can fetch the admin list
-    if (adminUser?.admin_role !== 'super_admin') {
-      await createAuditLog({
-        userId: adminUser?.id,
-        userEmail: adminUser?.email,
-        action: "unauthorized_admin_list_access",
-        resourceType: "Admin",
-        description: `User ${adminUser?.email} attempted to access admin list without super_admin privileges`,
-        metadata: {
-          userRole: adminUser?.admin_role,
-          requiredRole: 'super_admin',
-          ipAddress: clientInfo.ipAddress
-        },
-        ipAddress: clientInfo.ipAddress,
-        userAgent: clientInfo.userAgent
-      });
-
-      return NextResponse.json({ error: 'Insufficient permissions' }, { status: 403 });
+    // Permission-based access: super admins see/manage all; others get 403 with clear message.
+    const canManageAdmins =
+      adminUser?.admin_role === "super_admin" ||
+      adminUser?.permissions?.includes("create_admin_roles") ||
+      adminUser?.permissions?.includes("edit_admin_roles");
+    if (!canManageAdmins) {
+      return NextResponse.json(
+        { error: "Insufficient permissions. Admin management requires super admin access." },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(request.url);
@@ -101,17 +93,30 @@ export async function GET(request: NextRequest) {
     }
 
     const roleCounts = ADMIN_ROLES.reduce((acc, role) => {
-      acc[role] = admins?.filter(admin => admin.admin_role === role).length || 0;
+      acc[role] = 0;
       return acc;
     }, {} as Record<string, number>);
+    // Accurate role counts across all admins (not just current page)
+    const { data: roleRows } = await supabase
+      .from("users")
+      .select("admin_role")
+      .in("admin_role", ADMIN_ROLES);
+    for (const r of roleRows || []) {
+      if (r.admin_role && roleCounts[r.admin_role] !== undefined) roleCounts[r.admin_role]++;
+    }
 
     const processedAdmins = (admins || []).map(admin => {
       const roleInfo = ROLE_PERMISSIONS[admin.admin_role as keyof typeof ROLE_PERMISSIONS];
       return {
-        ...admin,
-        full_name: admin.full_name,
+        id: admin.id,
+        email: admin.email,
+        full_name: admin.full_name || `${admin.first_name || ""} ${admin.last_name || ""}`.trim(),
+        admin_role: admin.admin_role,
+        is_blocked: !!admin.is_blocked,
+        last_login: admin.last_login,
+        created_at: admin.created_at,
         role_display: roleInfo?.name || admin.admin_role,
-        role_description: roleInfo?.description || '',
+        role_description: roleInfo?.description || "",
         is_current_user: admin.id === adminUser?.id,
       };
     });
@@ -137,15 +142,21 @@ export async function GET(request: NextRequest) {
       userAgent: clientInfo.userAgent
     });
 
+    const totalCount = count || 0;
+    const todayStart = new Date(); todayStart.setHours(0,0,0,0);
+    const activeToday = (admins || []).filter(a => a.last_login && new Date(a.last_login) >= todayStart).length;
     return NextResponse.json({
       admins: processedAdmins,
-      total: count || 0,
+      total: totalCount,
       page,
-      totalPages: Math.ceil((count || 0) / limit),
+      totalPages: Math.max(1, Math.ceil(totalCount / limit)),
       stats: {
-        total: count || 0,
+        total: totalCount,
         active: processedAdmins.filter(admin => !admin.is_blocked).length,
-        ...roleCounts,
+        activeToday,
+        superAdmins: roleCounts.super_admin || 0,
+        roles: Object.values(roleCounts).filter((n) => n > 0).length,
+        byRole: roleCounts,
       },
     });
   } catch (error: any) {
@@ -181,23 +192,8 @@ export async function POST(request: NextRequest) {
 
     const clientInfo = getClientInfo(request.headers);
 
-    if (adminUser?.admin_role !== 'super_admin') {
-      await createAuditLog({
-        userId: adminUser?.id,
-        userEmail: adminUser?.email,
-        action: "unauthorized_admin_creation",
-        resourceType: "Admin",
-        description: `User ${adminUser?.email} attempted to create admin without super_admin privileges`,
-        metadata: {
-          userRole: adminUser?.admin_role,
-          requiredRole: 'super_admin',
-          ipAddress: clientInfo.ipAddress
-        },
-        ipAddress: clientInfo.ipAddress,
-        userAgent: clientInfo.userAgent
-      });
-
-      return NextResponse.json({ error: 'Insufficient permissions' }, { status: 403 });
+    if (adminUser?.admin_role !== "super_admin") {
+      return NextResponse.json({ error: "Insufficient permissions. Only super admins can create admins." }, { status: 403 });
     }
 
     // Parse request body with error handling

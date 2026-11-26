@@ -1,7 +1,7 @@
 // app/api/logout/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { cookies } from "next/headers";
+import { clearAuthCookies } from "@/lib/session-cookies";
 
 const getSupabaseAdmin = () =>
   createClient(
@@ -12,22 +12,9 @@ const getSupabaseAdmin = () =>
     },
   );
 
-const KNOWN_COOKIES_TO_CLEAR = [
-  "sb-access-token",
-  "sb-refresh-token",
-  "sb-client-session",
-  "sb-login-time",
-  "sb-session-risk",
-  "sb-session-id",
-  "sb-user-data",
-  "verified",
-  "payment_processed",
-];
-
 export async function POST(req: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const accessToken = cookieStore.get("sb-access-token")?.value;
+    const accessToken = req.cookies.get("sb-access-token")?.value;
 
     if (accessToken) {
       const supabase = getSupabaseAdmin();
@@ -104,36 +91,7 @@ export async function POST(req: NextRequest) {
     );
 
     const incomingCookies = req.cookies.getAll().map((c) => c.name);
-    const namesToClear = new Set<string>([
-      ...KNOWN_COOKIES_TO_CLEAR,
-      ...incomingCookies,
-    ]);
-    incomingCookies.forEach((name) => {
-      if (name.startsWith("sb-")) namesToClear.add(name);
-    });
-
-    const isProduction = process.env.NODE_ENV === "production";
-
-    namesToClear.forEach((name) => {
-      res.cookies.set(name, "", {
-        path: "/",
-        maxAge: 0,
-        expires: new Date(0),
-        httpOnly:
-          name !== "sb-client-session" &&
-          name !== "sb-login-time" &&
-          name !== "sb-user-data" &&
-          name !== "payment_processed",
-        secure: isProduction,
-        sameSite: "lax",
-      });
-      res.cookies.set(name, "", {
-        path: "/",
-        maxAge: 0,
-        expires: new Date(0),
-      });
-    });
-
+    clearAuthCookies(res, incomingCookies);
     return res;
   } catch (error) {
     console.error("Logout error:", error);
@@ -144,19 +102,7 @@ export async function POST(req: NextRequest) {
     );
 
     const incomingCookies = req.cookies.getAll().map((c) => c.name);
-    const namesToClear = new Set<string>([
-      ...KNOWN_COOKIES_TO_CLEAR,
-      ...incomingCookies,
-    ]);
-
-    namesToClear.forEach((name) => {
-      res.cookies.set(name, "", {
-        path: "/",
-        maxAge: 0,
-        expires: new Date(0),
-      });
-    });
-
+    clearAuthCookies(res, incomingCookies);
     return res;
   }
 }

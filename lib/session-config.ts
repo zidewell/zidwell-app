@@ -4,7 +4,7 @@
 //
 // Imported by:
 //   • app/components/SessionWatcher.tsx         (client)
-//   • app/api/login/route.ts                    (server)
+//   • app/api/(auth)/login/route.ts             (server)
 //   • app/api/auth/extend-session/route.ts      (server)
 //
 // The client and server cannot literally share a JS variable across

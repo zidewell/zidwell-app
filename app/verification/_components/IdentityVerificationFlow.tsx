@@ -953,8 +953,15 @@ const IdentityVerificationFlow = ({
               Almost there — activate your account
             </h1>
             <p className="text-lg text-(--text-secondary) max-w-xl mx-auto">
-              Deposit <strong>₦2,000 or more</strong> into the account below.{" "}
-              <strong>₦1,000 will be deducted; the rest stays in your wallet.</strong>
+              Deposit{" "}
+              <strong>
+                ₦{(kyc?.activationMinDeposit ?? 2000).toLocaleString()} or more
+              </strong>{" "}
+              into the account below.{" "}
+              <strong>
+                ₦{(kyc?.activationFee ?? 1000).toLocaleString()} will be deducted; the
+                rest stays in your wallet.
+              </strong>
             </p>
           </div>
 

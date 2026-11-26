@@ -500,12 +500,8 @@ const LoginForm = () => {
         secure: process.env.NODE_ENV === "production",
       });
 
-      Cookies.set("sb-client-session", "true", {
-        expires: 7,
-        path: "/",
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-      });
+      // sb-client-session is httpOnly and already set by /api/login. Client JS
+      // cannot (and must not) overwrite it here.
 
       Swal.close();
 
@@ -577,11 +573,10 @@ const LoginForm = () => {
         targetUrl = `${withQuery}${hashPart}`;
       }
 
-      if (process.env.NODE_ENV === "production") {
-        window.location.replace(targetUrl);
-      } else {
-        router.replace(targetUrl);
-      }
+      // Always use a hard navigation. A client-side router cache entry from
+      // before login can otherwise make a verified dashboard render as the
+      // logged-out state even though the session cookie was set correctly.
+      window.location.replace(targetUrl);
     } catch (err: any) {
       clearTimeout(timeoutId);
       if (slowHintTimerRef.current) {

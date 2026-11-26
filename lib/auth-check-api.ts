@@ -17,6 +17,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { setAuthTokenCookies } from "@/lib/session-cookies";
+import { dedupeRefresh, refreshTokenKey } from "@/lib/refresh-dedupe";
 
 export interface AuthenticatedUser {
   id: string;
@@ -172,40 +174,67 @@ export async function isAuthenticatedWithRefresh(
     if (!user && refreshToken && !sawNetworkError) {
       authLog("Attempting token refresh...");
 
-      try {
-        const supabaseAnon = getSupabaseAnon();
-        const { data: refreshData, error: refreshError } =
-          await supabaseAnon.auth.refreshSession({
-            refresh_token: refreshToken,
-          });
-
-        if (!refreshError && refreshData.session) {
-          authLog("Token refreshed successfully");
-
-          const {
-            data: { user: refreshedUser },
-          } = await supabaseAdmin.auth.getUser(
-            refreshData.session.access_token,
-          );
-
-          if (refreshedUser) {
-            user = refreshedUser;
-            newTokens = {
-              accessToken: refreshData.session.access_token,
-              refreshToken: refreshData.session.refresh_token!,
-            };
+      type RefreshOutcome =
+        | {
+            ok: true;
+            user: any;
+            newTokens: NonNullable<AuthResult["newTokens"]>;
           }
-        } else if (refreshError) {
+        | { ok: false; error: any };
+
+      // Several API routes can be called in the same tick with an expired
+      // access cookie. Share one rotation so the rotated refresh token is not
+      // invalidated by a second, racing request.
+      const outcome = await dedupeRefresh(
+        refreshTokenKey(refreshToken),
+        async (): Promise<RefreshOutcome> => {
+          try {
+            const supabaseAnon = getSupabaseAnon();
+            const { data: refreshData, error: refreshError } =
+              await supabaseAnon.auth.refreshSession({
+                refresh_token: refreshToken,
+              });
+
+            if (refreshError || !refreshData.session) {
+              return { ok: false, error: refreshError };
+            }
+
+            const {
+              data: { user: refreshedUser },
+              error: userError,
+            } = await supabaseAdmin.auth.getUser(
+              refreshData.session.access_token,
+            );
+
+            if (!refreshedUser) {
+              return { ok: false, error: userError };
+            }
+
+            return {
+              ok: true,
+              user: refreshedUser,
+              newTokens: {
+                accessToken: refreshData.session.access_token,
+                refreshToken: refreshData.session.refresh_token!,
+              },
+            };
+          } catch (err) {
+            return { ok: false, error: err };
+          }
+        },
+      );
+
+      if (outcome.ok) {
+        authLog("Token refreshed successfully");
+        user = outcome.user;
+        newTokens = outcome.newTokens;
+      } else {
+        const refreshError = "error" in outcome ? outcome.error : undefined;
+        if (refreshError) {
           authLog("Token refresh failed:", refreshError.message);
           if (isNetworkError(refreshError)) {
             sawNetworkError = true;
           }
-        }
-      } catch (err: any) {
-        if (isNetworkError(err)) {
-          sawNetworkError = true;
-        } else {
-          authLog("Token refresh threw:", err?.message);
         }
       }
     }
@@ -301,20 +330,7 @@ export function createAuthResponse(data: any, second?: any) {
   const response = NextResponse.json(data, { status });
 
   if (newTokens) {
-    response.cookies.set("sb-access-token", newTokens.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7,
-    });
-    response.cookies.set("sb-refresh-token", newTokens.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30, // FIX: was 7 days; the login route uses 30
-    });
+    setAuthTokenCookies(response, newTokens);
     authLog("New tokens set in response");
   }
 

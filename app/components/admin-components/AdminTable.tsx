@@ -152,8 +152,8 @@ export default function AdminTable({
 
   return (
     <div className="squircle-lg border border-(--border-color) bg-(--bg-primary) shadow-soft overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto w-full">
+        <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-(--border-color) bg-(--bg-secondary)/50">
               <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-widest text-(--text-secondary) w-12">

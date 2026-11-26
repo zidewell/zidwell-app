@@ -44,7 +44,12 @@ function DashboardPage() {
 
   const [showVerifiedToast, setShowVerifiedToast] = useState(false);
   const [activationChecking, setActivationChecking] = useState(false);
-  const [activationState, setActivationState] = useState({
+  const [activationState, setActivationState] = useState<{
+    required: boolean;
+    paid: boolean;
+    fee?: number;
+    minDeposit?: number;
+  }>({
     required: false,
     paid: false,
   });
@@ -63,6 +68,8 @@ function DashboardPage() {
       setActivationState({
         required: status?.activationRequired === true,
         paid: status?.activationPaid === true,
+        fee: Number(status?.activationFee) || undefined,
+        minDeposit: Number(status?.activationMinDeposit) || undefined,
       });
     } catch (error) {
       console.error("Failed to refresh activation status:", error);
@@ -189,7 +196,7 @@ function DashboardPage() {
         alert(
           data?.activation?.reason ||
             data?.error ||
-            "Not enough funds yet. Fund ₦2,000 or more to activate your account.",
+            `Not enough funds yet. Fund ₦${(activationState.minDeposit ?? 2000).toLocaleString()} or more to activate your account.`,
         );
       }
     } catch (err) {
@@ -314,8 +321,15 @@ function DashboardPage() {
                       Activate your account
                     </h3>
                     <p className="text-sm text-(--text-secondary) mt-1 leading-relaxed">
-                      Fund your wallet with <strong>₦2,000 or more</strong>.{" "}
-                      <strong>₦1,000 will be deducted; the rest stays in your wallet.</strong>
+                      Fund your wallet with{" "}
+                      <strong>
+                        ₦{(activationState.minDeposit ?? 2000).toLocaleString()} or more
+                      </strong>
+                      .{" "}
+                      <strong>
+                        ₦{(activationState.fee ?? 1000).toLocaleString()} will be
+                        deducted; the rest stays in your wallet.
+                      </strong>
                     </p>
                   </div>
                 </div>

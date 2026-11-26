@@ -20,9 +20,8 @@ export async function PATCH(
     adminUser = await requireAdmin(request);
     if (adminUser instanceof NextResponse) return adminUser;
       
-    const allowedRoles = ['super_admin', 'operations_admin'];
-    if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: 'Insufficient permissions' }, { status: 403 });
+    if (adminUser?.admin_role !== "super_admin") {
+      return NextResponse.json({ error: "Insufficient permissions. Only super admins can modify admins." }, { status: 403 });
     }
  const params = await context.params;
     const id = params.id;
@@ -318,9 +317,8 @@ context: { params: Promise<{ id: string }> }
     adminUser = await requireAdmin(request);
     if (adminUser instanceof NextResponse) return adminUser;
 
-    const allowedRoles = ["super_admin", "operations_admin"];
-    if (!allowedRoles.includes(adminUser?.admin_role)) {
-      return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
+    if (adminUser?.admin_role !== "super_admin") {
+      return NextResponse.json({ error: "Insufficient permissions. Only super admins can remove admins." }, { status: 403 });
     }
 
      const params = await context.params;

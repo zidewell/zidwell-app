@@ -1,4 +1,4 @@
-// app/admin/provider/range-section.tsx
+﻿// app/admin/provider/range-section.tsx
 "use client";
 
 import { useCallback, useState } from "react";
@@ -82,7 +82,7 @@ export default function NombaRangeSection() {
     setSummary([]);
     setTotals(null);
     try {
-      setProgress("Loading summary…");
+      setProgress("Loading summaryΓÇª");
       const sRes = await fetch(
         `/api/admin-apis/nomba/range-summary?dateFrom=${dateFrom}&dateTo=${dateTo}`,
         { cache: "no-store" }
@@ -97,7 +97,7 @@ export default function NombaRangeSection() {
       for (let i = 0; i < chunks.length; i++) {
         const c = chunks[i];
         setProgress(
-          `Loading transactions ${i + 1}/${chunks.length} (${c.from} → ${c.to})…`
+          `Loading transactions ${i + 1}/${chunks.length} (${c.from} ΓåÆ ${c.to})ΓÇª`
         );
         let cursor: string | undefined;
         let page = 0;
@@ -117,7 +117,7 @@ export default function NombaRangeSection() {
           cursor = j.nextCursor ?? undefined;
           page++;
           setProgress(
-            `Loading transactions ${i + 1}/${chunks.length} — page ${page} (${all.length} rows)`
+            `Loading transactions ${i + 1}/${chunks.length} ΓÇö page ${page} (${all.length} rows)`
           );
         } while (cursor);
       }
@@ -192,7 +192,7 @@ export default function NombaRangeSection() {
           disabled={loading}
           className="rounded-md bg-(--brand-primary) px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
         >
-          {loading ? "Loading…" : "Fetch range"}
+          {loading ? "LoadingΓÇª" : "Fetch range"}
         </button>
         <button
           onClick={exportCsv}
@@ -213,12 +213,12 @@ export default function NombaRangeSection() {
           <Stat label="Txns" value={totals.count.toLocaleString()} />
           <Stat
             label="Inflow"
-            value={`₦${totals.in.toLocaleString()}`}
+            value={`Γéª${totals.in.toLocaleString()}`}
             tone="green"
           />
           <Stat
             label="Outflow"
-            value={`₦${totals.out.toLocaleString()}`}
+            value={`Γéª${totals.out.toLocaleString()}`}
             tone="red"
           />
         </div>
@@ -248,22 +248,22 @@ export default function NombaRangeSection() {
                     <td className="py-2 pr-3">{d.date}</td>
                     <td className="py-2 pr-3 text-right">{d.count}</td>
                     <td className="py-2 pr-3 text-right text-green-700">
-                      ₦{d.in.toLocaleString()}
+                      Γéª{d.in.toLocaleString()}
                     </td>
                     <td className="py-2 pr-3 text-right text-red-700">
-                      ₦{d.out.toLocaleString()}
+                      Γéª{d.out.toLocaleString()}
                     </td>
                     <td
                       className={`py-2 pr-3 text-right ${
                         net >= 0 ? "text-green-700" : "text-red-700"
                       }`}
                     >
-                      ₦{net.toLocaleString()}
+                      Γéª{net.toLocaleString()}
                     </td>
                     <td className="py-2 pr-3 text-xs text-(--text-secondary)">
                       {Object.entries(d.statuses)
                         .map(([k, v]) => `${k}:${v}`)
-                        .join(" · ")}
+                        .join(" ┬╖ ")}
                     </td>
                   </tr>
                 );
@@ -301,20 +301,20 @@ export default function NombaRangeSection() {
                       <td className="py-2 pr-3 whitespace-nowrap">
                         {r.timeCreated
                           ? new Date(r.timeCreated).toLocaleString()
-                          : "—"}
+                          : "ΓÇö"}
                       </td>
                       <td className="max-w-[220px] truncate py-2 pr-3 font-mono text-xs">
-                        {r.id ?? "—"}
+                        {r.id ?? "ΓÇö"}
                       </td>
-                      <td className="py-2 pr-3">{r.type ?? "—"}</td>
+                      <td className="py-2 pr-3">{r.type ?? "ΓÇö"}</td>
                       <td className="py-2 pr-3 text-right">
                         {r.amount !== undefined && r.amount !== null
                           ? Number(r.amount).toLocaleString()
-                          : "—"}
+                          : "ΓÇö"}
                       </td>
-                      <td className="py-2 pr-3">{r.status ?? "—"}</td>
+                      <td className="py-2 pr-3">{r.status ?? "ΓÇö"}</td>
                       <td className="max-w-[280px] truncate py-2 pr-3 text-xs">
-                        {r.narration ?? "—"}
+                        {r.narration ?? "ΓÇö"}
                       </td>
                       <td className="py-2 pr-3">
                         <button
@@ -333,7 +333,7 @@ export default function NombaRangeSection() {
                           }`}
                         >
                           {isDownloading ? (
-                            <span className="text-xs">…</span>
+                            <span className="text-xs">ΓÇª</span>
                           ) : (
                             <svg
                               xmlns="http://www.w3.org/2000/svg"

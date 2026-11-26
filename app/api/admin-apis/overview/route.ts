@@ -1,5 +1,6 @@
-// app/api/admin/overview/route.ts
-import { NextResponse } from "next/server";
+// app/api/admin-apis/overview/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseAdmin = createClient(
@@ -7,11 +8,14 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const adminUser = await requireAdmin(req);
+    if (adminUser instanceof NextResponse) return adminUser;
+
     // Fetch all data in parallel (without RPC)
     const [usersRes, txRes, balanceRes] = await Promise.all([
-      supabaseAdmin.from("users").select("id"),
+      supabaseAdmin.from("users").select("id", { count: "exact", head: true }),
       supabaseAdmin.from("transactions").select("id", { count: "exact", head: true }),
       supabaseAdmin.from("users").select("wallet_balance"),
     ]);
@@ -22,12 +26,12 @@ export async function GET() {
 
     // Calculate total balance in JS
     const totalBalance = balanceRes.data?.reduce(
-      (acc, row: any) => acc + (Number(row.balance) || 0),
+      (acc, row: any) => acc + (Number(row.wallet_balance) || 0),
       0
     );
 
     return NextResponse.json({
-      totalUsers: usersRes.data?.length ?? 0,
+      totalUsers: usersRes.count ?? 0,
       totalTransactions: txRes.count ?? 0,
       totalBalance: totalBalance ?? 0,
     });

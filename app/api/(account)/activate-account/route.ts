@@ -8,8 +8,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
   processActivation,
   activationRequired,
-  ACTIVATION_FEE,
-  ACTIVATION_MIN_FUNDING,
+  getActivationTerms,
 } from "@/lib/activation";
 
 const debug = (label: string, data?: any) =>
@@ -67,7 +66,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // ─── 3. Not required (personal, existing, unregistered, or pre-CAC) ───
+    // ─── 3. Not required (personal, unregistered, or pre-CAC) ───
     const { data: business } = await supabase
       .from("businesses")
       .select("cac_verified")
@@ -99,6 +98,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const terms = getActivationTerms(profile);
+
     // ─── 5. Find the most recent qualifying deposit ───
     const { data: dep } = await supabase
       .from("transactions")
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
       .eq("user_id", userId)
       .eq("type", "virtual_account_deposit")
       .eq("status", "success")
-      .gte("amount", ACTIVATION_MIN_FUNDING)
+      .gte("amount", terms.minFunding)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -116,7 +117,7 @@ export async function POST(req: NextRequest) {
         success: true,
         activation: {
           activated: false,
-          reason: `Fund your wallet with ₦${ACTIVATION_MIN_FUNDING.toLocaleString()} or more first. We'll debit ₦${ACTIVATION_FEE.toLocaleString()} for activation.`,
+          reason: `Fund your wallet with ₦${terms.minFunding.toLocaleString()} or more first. We'll debit ₦${terms.fee.toLocaleString()} for activation.`,
         },
       });
     }

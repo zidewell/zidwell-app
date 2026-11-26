@@ -1,7 +1,8 @@
 // app/api/admin-apis/tax-filings/download/route.ts
 import JSZip from "jszip";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireAdmin } from "@/lib/admin-auth";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,

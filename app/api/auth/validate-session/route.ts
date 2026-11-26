@@ -1,74 +1,69 @@
 // app/api/auth/validate-session/route.ts
-import { NextRequest, NextResponse } from "next/server";
+// Always returns 200. The client reads `data.valid`.
+//
+// This endpoint used to validate only the raw access token, so a valid
+// 30-day refresh cookie was reported as an expired session as soon as the
+// short-lived access token expired. It now uses the same refresh-aware auth
+// helper as the API routes and returns any rotated cookies in the response.
+
+import type { NextRequest } from "next/server";
+import {
+  createAuthResponse,
+  isAuthenticatedWithRefresh,
+} from "@/lib/auth-check-api";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
-// Always returns 200. The client reads `data.valid`.
 export async function GET(req: NextRequest) {
   try {
-    const accessToken = req.cookies.get("sb-access-token")?.value;
     const sessionId = req.cookies.get("sb-session-id")?.value;
+    const { user, newTokens, unavailable } =
+      await isAuthenticatedWithRefresh(req);
 
-    if (!accessToken || !sessionId) {
-      return NextResponse.json(
-        {
-          valid: false,
-          reason: !accessToken
-            ? "missing_access_token"
-            : "missing_session_id",
-        },
-        { status: 200 },
-      );
+    // Never log a user out because Supabase could not be reached. The proxy
+    // still protects pages; the next heartbeat will retry.
+    if (unavailable) {
+      return createAuthResponse({ valid: true, reason: "verification_unavailable" });
+    }
+
+    if (!user) {
+      return createAuthResponse({ valid: false, reason: "invalid_session" });
+    }
+
+    if (!sessionId) {
+      return createAuthResponse({ valid: false, reason: "missing_session_id" });
     }
 
     const supabase = getSupabaseAdmin();
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser(accessToken);
-
-    if (error || !user) {
-      return NextResponse.json(
-        { valid: false, reason: "invalid_access_token" },
-        { status: 200 },
-      );
-    }
-
     const { data: userData } = await supabase
       .from("users")
       .select("current_session_id, current_session_expires_at")
       .eq("id", user.id)
-      .single();
+      .maybeSingle();
 
     if (!userData) {
-      return NextResponse.json(
-        { valid: false, reason: "user_not_found" },
-        { status: 200 },
-      );
+      return createAuthResponse({ valid: false, reason: "user_not_found" }, { newTokens });
     }
 
     if (userData.current_session_id !== sessionId) {
-      return NextResponse.json(
+      return createAuthResponse(
         { valid: false, reason: "session_id_mismatch" },
-        { status: 200 },
+        { newTokens },
       );
     }
 
     if (userData.current_session_expires_at) {
       const expiresAt = new Date(userData.current_session_expires_at).getTime();
       if (Date.now() > expiresAt) {
-        return NextResponse.json(
+        return createAuthResponse(
           { valid: false, reason: "session_expired_in_db" },
-          { status: 200 },
+          { newTokens },
         );
       }
     }
 
-    return NextResponse.json({ valid: true });
+    return createAuthResponse({ valid: true }, { newTokens });
   } catch (error) {
     console.error("Session validation error:", error);
-    return NextResponse.json(
-      { valid: false, reason: "validation_error" },
-      { status: 200 },
-    );
+    return createAuthResponse({ valid: true, reason: "validation_error" });
   }
 }

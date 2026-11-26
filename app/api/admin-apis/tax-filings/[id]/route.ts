@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireAdmin } from "@/lib/admin-auth";
 import { createAuditLog, getClientInfo } from '@/lib/audit-log';
 
 const supabaseAdmin = createClient(
@@ -35,10 +36,9 @@ async function getAdminUserInfo(cookieHeader: string) {
 }
 
 // 📄 GET: Retrieve a single tax filing by ID
-export async function GET(  
-  req: NextRequest,
-  { params }: { params: Promise<{ id: any }> }
-) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: any }> }) {
+  const adminUser = await requireAdmin(req);
+  if (adminUser instanceof NextResponse) return adminUser;
   const id = (await params).id;
 
   const { data, error } = await supabaseAdmin
@@ -55,14 +55,10 @@ export async function GET(
 }
 
 // 🔄 PATCH: Update a single tax filing status or fields
-export async function PATCH(
-  req: NextRequest, 
-  { params }: { params: Promise<{ id: any }> }
-) {
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: any }> }) {
   try {
-    // Get admin user info for audit logging
-    const cookieHeader = req.headers.get("cookie") || "";
-    const adminUser = await getAdminUserInfo(cookieHeader);
+    const adminUser = await requireAdmin(req);
+    if (adminUser instanceof NextResponse) return adminUser;
     const clientInfo = getClientInfo(req.headers);
 
     const id = (await params).id;

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireAdmin } from "@/lib/admin-auth";
+import { createAuditLog, getClientInfo } from "@/lib/audit-log";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -8,11 +10,12 @@ const supabase = createClient(
 
 export async function POST(req: NextRequest) {
   try {
-    // 🔐 Add admin authentication here
-    const authHeader = req.headers.get('authorization');
-    if (authHeader !== `Bearer ${process.env.ADMIN_SECRET}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const adminUser = await requireAdmin(req);
+    if (adminUser instanceof NextResponse) return adminUser;
+    if (adminUser?.admin_role !== "super_admin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const clientInfo = getClientInfo(req.headers);
 
     const { userId, tier, duration } = await req.json();
 
@@ -24,10 +27,10 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate tier
-    const validTiers = ['free', 'growth', 'premium', 'elite'];
+    const validTiers = ["free", "starter", "sme", "enterprise", "console"];
     if (!validTiers.includes(tier)) {
       return NextResponse.json(
-        { error: "Invalid tier. Must be free, growth, premium, or elite" },
+        { error: "Invalid tier. Must be free, starter, sme, enterprise, or console" },
         { status: 400 }
       );
     }
@@ -57,24 +60,33 @@ export async function POST(req: NextRequest) {
 
     if (error) throw error;
 
-    // Optional: Create subscription record
-    if (tier !== 'free') {
-      await supabase
-        .from('subscriptions')
-        .insert({
-          user_id: userId,
-          tier: tier,
-          status: 'active',
-          expires_at: expiresAt?.toISOString(),
-          auto_renew: true,
-          payment_method: 'admin_override'
-        });
+    if (tier !== "free") {
+      await supabase.from("subscriptions").insert({
+        user_id: userId,
+        tier,
+        status: "active",
+        expires_at: expiresAt?.toISOString(),
+        auto_renew: true,
+        payment_method: "admin_override",
+      });
     }
+
+    await createAuditLog({
+      userId: adminUser.id,
+      userEmail: adminUser.email,
+      action: "admin_update_subscription",
+      resourceType: "User",
+      resourceId: userId,
+      description: `Updated subscription tier to ${tier}`,
+      metadata: { tier, duration: duration ?? null, expiresAt: expiresAt?.toISOString() ?? null },
+      ipAddress: clientInfo.ipAddress,
+      userAgent: clientInfo.userAgent,
+    });
 
     return NextResponse.json({
       success: true,
       message: `User updated to ${tier} tier`,
-      user: data
+      user: data,
     });
 
   } catch (error: any) {

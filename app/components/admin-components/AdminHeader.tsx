@@ -42,7 +42,7 @@ function resolveDisplayName(p?: AdminProfile | null): string {
   return "Admin";
 }
 
-export default function AdminHeader() {
+export default function AdminHeader({ onMenuClick }: { onMenuClick?: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isLoggingOut, setIsLoggingOut] = useState(false);

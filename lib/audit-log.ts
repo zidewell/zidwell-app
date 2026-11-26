@@ -9,6 +9,7 @@ const supabaseAdmin = createClient(
 interface CreateAuditLogParams {
   userId?: string;
   userEmail?: string;
+  userName?: string;
   action: string;
   resourceType: string;
   resourceId?: string;
@@ -27,18 +28,25 @@ export async function createAuditLog(params: CreateAuditLogParams) {
       location = await getLocationFromIP(params.ipAddress);
     }
 
+    const userName =
+      params.userName ||
+      params.userEmail?.split("@")[0] ||
+      params.userId ||
+      "System";
+
     const { error } = await supabaseAdmin
       .from('audit_logs')
       .insert({
-        user_id: params.userId,
-        user_email: params.userEmail,
+        user_id: params.userId ?? null,
+        user_email: params.userEmail ?? null,
+        user_name: userName,
         action: params.action,
         resource_type: params.resourceType,
-        resource_id: params.resourceId,
+        resource_id: params.resourceId ?? null,
         description: params.description,
-        metadata: params.metadata,
-        ip_address: params.ipAddress,
-        user_agent: params.userAgent,
+        metadata: params.metadata ?? null,
+        ip_address: params.ipAddress ?? null,
+        user_agent: params.userAgent ?? null,
         location: location,
         created_at: new Date().toISOString(),
       });

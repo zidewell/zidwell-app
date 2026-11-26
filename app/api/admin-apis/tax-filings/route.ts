@@ -1,6 +1,7 @@
 // app/api/admin-apis/tax-filings/route.ts
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireAdmin } from "@/lib/admin-auth";
 import { createAuditLog, getClientInfo } from '@/lib/audit-log';
 
 const supabaseAdmin = createClient(
@@ -318,11 +319,10 @@ async function getAdminUserInfo(cookieHeader: string) {
 
 // Only export HTTP methods
 // 📄 GET: List tax filings with filters and pagination
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    // Get admin user info for audit logging
-    const cookieHeader = req.headers.get("cookie") || "";
-    const adminUser = await getAdminUserInfo(cookieHeader);
+    const adminUser = await requireAdmin(req);
+    if (adminUser instanceof NextResponse) return adminUser;
     const clientInfo = getClientInfo(req.headers);
 
     const url = new URL(req.url);
