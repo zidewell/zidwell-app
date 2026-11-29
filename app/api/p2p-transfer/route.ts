@@ -1,11 +1,18 @@
 // app/api/p2p-transfer/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  createAuthResponse,
+  isAuthenticatedWithRefresh,
+} from "@/lib/auth-check-api";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Compensating refund helper
@@ -72,19 +79,70 @@ async function compensateRefund({
     .eq("id", refundTx.id);
 }
 
-export async function POST(req: NextRequest) {
-  try {
-    const cookieHeader = req.headers.get("cookie") || "";
-    if (!cookieHeader.includes("sb-access-token")) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+async function findReceiver({
+  receiverEmail,
+  receiverAccountId,
+}: {
+  receiverEmail?: string;
+  receiverAccountId?: string;
+}) {
+  const fields =
+    "id, email, wallet_balance, wallet_frozen, wallet_id, bank_account_number";
 
+  if (receiverEmail) {
+    const { data, error } = await supabaseAdmin
+      .from("users")
+      .select(fields)
+      .eq("email", receiverEmail)
+      .maybeSingle();
+
+    if (!error && data) return data;
+  }
+
+  if (receiverAccountId) {
+    // The current Transfer UI sends the recipient's wallet_id.
+    const { data, error } = await supabaseAdmin
+      .from("users")
+      .select(fields)
+      .eq("wallet_id", receiverAccountId)
+      .maybeSingle();
+
+    if (!error && data) return data;
+
+    // Keep support for callers that send the user UUID directly.
+    if (UUID_PATTERN.test(receiverAccountId)) {
+      const byId = await supabaseAdmin
+        .from("users")
+        .select(fields)
+        .eq("id", receiverAccountId)
+        .maybeSingle();
+
+      if (!byId.error && byId.data) return byId.data;
+    }
+  }
+
+  return null;
+}
+
+export async function POST(req: NextRequest) {
+  const { user, newTokens } = await isAuthenticatedWithRefresh(req);
+
+  if (!user) {
+    return NextResponse.json(
+      { error: "Unauthorized", logout: true },
+      { status: 401 },
+    );
+  }
+
+  try {
     const body = await req.json();
     const {
       sender_id,
       receiver_email,
+      receiverAccountId,
+      receiver_id,
       amount,
-      pin,                 // ✅ NEW — required, same as transfer-balance
+      pin,
       narration,
       invoice_reference,
       invoicePaymentData,
@@ -92,25 +150,57 @@ export async function POST(req: NextRequest) {
     } = body;
 
     // ─────────────────────────────────────────────────────────────
+    // SENDER IDENTITY — always taken from the verified session
+    // ─────────────────────────────────────────────────────────────
+    const claimedSenderId = sender_id || body.userId;
+    if (claimedSenderId && claimedSenderId !== user.id) {
+      const response = NextResponse.json(
+        { error: "Sender does not match the authenticated user" },
+        { status: 403 },
+      );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
+    }
+
+    const senderId = user.id;
+
+    // ─────────────────────────────────────────────────────────────
     // VALIDATION
     // ─────────────────────────────────────────────────────────────
-    if (!sender_id || !receiver_email || !amount) {
-      return NextResponse.json(
-        { error: "sender_id, receiver_email, and amount are required" },
+    const receiverIdentifier =
+      receiver_email || receiverAccountId || receiver_id || body.receiverId;
+
+    if (!receiverIdentifier || !amount) {
+      const response = NextResponse.json(
+        { error: "receiver and amount are required" },
         { status: 400 },
       );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
     }
 
     if (!pin || !/^\d{4,6}$/.test(String(pin))) {
-      return NextResponse.json(
+      const response = NextResponse.json(
         { error: "Valid transaction PIN is required" },
         { status: 400 },
       );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
     }
 
     const parsedAmount = Number(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      return NextResponse.json({ error: "Invalid amount" }, { status: 400 });
+    if (
+      isNaN(parsedAmount) ||
+      parsedAmount <= 0 ||
+      parsedAmount > 1_000_000_000 ||
+      Math.round(parsedAmount * 100) !== parsedAmount * 100
+    ) {
+      const response = NextResponse.json(
+        { error: "Invalid amount" },
+        { status: 400 },
+      );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -119,7 +209,7 @@ export async function POST(req: NextRequest) {
     const { data: sender, error: senderError } = await supabaseAdmin
       .from("users")
       .select("id, email, wallet_balance, wallet_frozen, wallet_freeze_reason")
-      .eq("id", sender_id)
+      .eq("id", senderId)
       .single();
 
     if (senderError || !sender) {
@@ -141,13 +231,14 @@ export async function POST(req: NextRequest) {
     // ─────────────────────────────────────────────────────────────
     // RECEIVER LOOKUP + FREEZE CHECK
     // ─────────────────────────────────────────────────────────────
-    const { data: receiver, error: receiverError } = await supabaseAdmin
-      .from("users")
-      .select("id, email, wallet_balance, wallet_frozen")
-      .eq("email", receiver_email)
-      .single();
+    const receiver = await findReceiver({
+      receiverEmail: receiver_email ? String(receiver_email) : undefined,
+      receiverAccountId: receiverAccountId
+        ? String(receiverAccountId)
+        : receiver_id || body.receiverId,
+    });
 
-    if (receiverError || !receiver) {
+    if (!receiver) {
       return NextResponse.json({ error: "Receiver not found" }, { status: 404 });
     }
 
@@ -183,7 +274,7 @@ export async function POST(req: NextRequest) {
         p_amount: parsedAmount,
         p_transaction_type: "p2p_transfer",
         p_reference: transferRef,
-        p_description: narration || `Transfer to ${receiver_email}`,
+        p_description: narration || `Transfer to ${receiver.email}`,
         p_pin: String(pin),
         p_idempotency_key: `p2p_debit_${transferRef}`,
       },
@@ -204,15 +295,16 @@ export async function POST(req: NextRequest) {
         PIN_LOCKED: "PIN is locked. Try again later or reset it.",
         WALLET_FROZEN: "Your wallet is frozen.",
       };
-      const httpStatus =
-        debitResult?.status === "PIN_LOCKED" ? 429 : 400;
-      return NextResponse.json(
+      const httpStatus = debitResult?.status === "PIN_LOCKED" ? 429 : 400;
+      const response = NextResponse.json(
         {
           error: statusMap[debitResult?.status] || "Transfer failed",
           status: debitResult?.status,
         },
         { status: httpStatus },
       );
+      if (newTokens) return createAuthResponse(await response.json(), newTokens);
+      return response;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -304,7 +396,7 @@ export async function POST(req: NextRequest) {
           p_transaction_type: "platform_fee",
           p_reference: `PLATFORM_FEE_${transferRef}`,
           p_description: `2% platform fee for invoice ${
-            invoicePaymentData.invoice_reference || invoiceTxRef
+            invoice_reference || invoiceTxRef
           }`,
           p_pin: null, // platform fee is forced — no user PIN required
           p_idempotency_key: `platform_fee_${transferRef}`,
@@ -320,7 +412,7 @@ export async function POST(req: NextRequest) {
     // ─────────────────────────────────────────────────────────────
     // 4️⃣ RESPONSE
     // ─────────────────────────────────────────────────────────────
-    return NextResponse.json({
+    const responseData = {
       success: true,
       transfer_reference: transferRef,
       sender_transaction_id: debitResult.tx_id,
@@ -330,7 +422,10 @@ export async function POST(req: NextRequest) {
       amount_received: receiverCreditAmount,
       sender_new_balance: debitResult.new_balance,
       receiver_new_balance: creditResult,
-    });
+    };
+
+    if (newTokens) return createAuthResponse(responseData, newTokens);
+    return NextResponse.json(responseData);
   } catch (err: any) {
     console.error("[p2p] transfer error:", err);
     return NextResponse.json(

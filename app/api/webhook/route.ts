@@ -18,6 +18,10 @@ function normalizeEventType(raw: string): string {
 export async function POST(req: NextRequest) {
   let nombaTransactionId: string | null = null;
   let claimed = false;
+  // Once a handler has started, its wallet writes may have committed even if
+  // a later step throws. Keeping the claim in that case prevents a provider
+  // retry from crediting twice.
+  let dispatchStarted = false;
 
   try {
     // ============================================================
@@ -164,6 +168,7 @@ export async function POST(req: NextRequest) {
         throw new Error(`Invalid deposit amount: ${transactionAmount}`);
       }
 
+      dispatchStarted = true;
       const result = await processVirtualAccountDeposit(payload, {
         aliasAccountReference,
         nombaTransactionId,
@@ -218,6 +223,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (pendingTxId) {
+        dispatchStarted = true;
         const result = await handlePayoutWebhook({
           pendingTxId,
           success: isSuccess,
@@ -254,6 +260,7 @@ export async function POST(req: NextRequest) {
       const amount = Number(tx?.transactionAmount ?? tx?.amount ?? 0);
 
       if (userId && invoiceId && amount > 0) {
+        dispatchStarted = true;
         const result = await handleInvoicePayment({
           userId,
           amount,
@@ -302,7 +309,8 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     console.error("[webhook] ❌ Error:", err);
 
-    if (claimed && nombaTransactionId) {
+    if (claimed && nombaTransactionId && !dispatchStarted) {
+      // No handler ran, so the claim is safe to release for a retry.
       try {
         await supabase
           .from("processed_webhooks")
@@ -312,6 +320,12 @@ export async function POST(req: NextRequest) {
       } catch (rollbackErr) {
         console.error("[webhook] Rollback failed:", rollbackErr);
       }
+    } else if (claimed && dispatchStarted) {
+      // Keep the claim. A retry could double-credit if the handler committed
+      // its wallet write before throwing. Operations can reconcile manually.
+      console.error(
+        `[webhook] ⚠️ Claim kept after handler error for ${nombaTransactionId}`,
+      );
     }
 
     return NextResponse.json(

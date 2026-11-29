@@ -9,6 +9,8 @@
 //     correctly on force-refresh.
 //  3. Preserves the existing external API contract for the client:
 //     the endpoint still returns `{ success, wallet_balance, ... }`.
+//  4. Client-supplied `forceBalance` no longer overrides the real balance.
+//     It is treated only as a request to bypass the short-lived cache.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { NextRequest, NextResponse } from "next/server";
@@ -73,14 +75,6 @@ function clearWalletBalanceCache(userId: string) {
   walletBalanceCache.delete(`wallet_balance_${userId}`);
 }
 
-function updateWalletBalanceCache(userId: string, newBalance: number) {
-  walletBalanceCache.set(`wallet_balance_${userId}`, {
-    value: newBalance,
-    timestamp: Date.now(),
-  });
-  lastKnownBalances.set(userId, newBalance);
-}
-
 export async function POST(req: NextRequest) {
   const { user, newTokens } = await isAuthenticatedWithRefresh(req);
 
@@ -96,6 +90,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const { userId, nocache, forceBalance } = body;
+    // `forceBalance` used to inject a client-supplied balance into the cache.
+    // It now only means "bypass the cache and read the database again".
+    const shouldBypassCache = Boolean(nocache) || forceBalance !== undefined;
 
     if (!userId) {
       const response = NextResponse.json(
@@ -119,10 +116,7 @@ export async function POST(req: NextRequest) {
     let wallet_balance: number;
     let fromCache = false;
 
-    if (forceBalance !== undefined) {
-      updateWalletBalanceCache(userId, forceBalance);
-      wallet_balance = forceBalance;
-    } else if (nocache) {
+    if (shouldBypassCache) {
       clearWalletBalanceCache(userId);
       const result = await getCachedWalletBalance(userId);
       wallet_balance = result.value;

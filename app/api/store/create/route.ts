@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { isAuthenticated } from "@/lib/auth-check-api";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { STORE_ACTIVATION_CONFIG } from "@/lib/store-activation";
+import { creditWalletWithLedger } from "@/lib/wallet-ledger";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -265,11 +266,27 @@ export async function POST(req: NextRequest) {
 
     if (updateError) {
       console.error("Activation update error:", updateError);
-      // Refund the user if activation fails
-      await supabase.rpc("increment_wallet_balance", {
-        user_id: user.id,
-        amt: ACTIVATION_FEE_NAIRA,
+
+      // Refund through the audited wallet ledger. The deterministic reference
+      // makes retries idempotent and prevents a silent unledgered credit.
+      const refund = await creditWalletWithLedger({
+        userId: user.id,
+        amount: ACTIVATION_FEE_NAIRA,
+        reference: `STORE_ACT_REFUND_${reference}`,
+        reason: "store_activation_failed_refund",
+        description: "Refund for failed store activation",
+        metadata: {
+          reference,
+          store_id: store.id,
+        },
       });
+
+      if (!refund.ok) {
+        console.error(
+          "Store activation refund failed:",
+          refund.error,
+        );
+      }
 
       return NextResponse.json(
         { error: "Failed to activate store. Funds have been refunded." },
@@ -307,7 +324,7 @@ export async function POST(req: NextRequest) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: user.id,
-          forceBalance: currentBalance - ACTIVATION_FEE_NAIRA
+          nocache: true
         }),
       });
     } catch (cacheError) {

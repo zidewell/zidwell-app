@@ -60,28 +60,6 @@ export async function verifyNombaSignature(
     hmac.update(message);
     const expectedSignature = hmac.digest("base64");
 
-    // DEBUG (remove after confirmed working)
-    console.log("[verify] --- DEBUG ---");
-    console.log("[verify] event_type:", payload.event_type);
-    console.log("[verify] requestId:", payload.requestId);
-    console.log("[verify] merchant.userId:", payload.data?.merchant?.userId);
-    console.log("[verify] merchant.walletId:", payload.data?.merchant?.walletId);
-    console.log(
-      "[verify] transaction.transactionId:",
-      payload.data?.transaction?.transactionId
-    );
-    console.log("[verify] transaction.type:", payload.data?.transaction?.type);
-    console.log("[verify] transaction.time:", payload.data?.transaction?.time);
-    console.log(
-      "[verify] transaction.responseCode:",
-      payload.data?.transaction?.responseCode
-    );
-    console.log("[verify] timestamp:", timestamp);
-    console.log("[verify] message string:", message);
-    console.log("[verify] expected sig:", expectedSignature);
-    console.log("[verify] received sig:", signature);
-    console.log("[verify] --- END DEBUG ---");
-
     // Strip "sha256=" prefix if present (defensive against format variants)
     const cleanSignature = signature.replace(/^sha256=/i, "").trim();
 
@@ -96,15 +74,11 @@ export async function verifyNombaSignature(
     }
 
     if (receivedBuffer.length !== expectedBuffer.length) {
-      console.error(
-        `[verify] ❌ length mismatch. Received: ${receivedBuffer.length}, Expected: ${expectedBuffer.length}`
-      );
+      console.error("[verify] ❌ signature length mismatch");
       return false;
     }
 
-    const isValid = timingSafeEqual(receivedBuffer, expectedBuffer);
-    console.log("[verify] RESULT:", isValid ? "✅ VALID" : "❌ INVALID");
-    return isValid;
+    return timingSafeEqual(receivedBuffer, expectedBuffer);
   } catch (err) {
     console.error("[verify] ❌ Exception during verification:", err);
     return false;

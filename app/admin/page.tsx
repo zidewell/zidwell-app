@@ -9,6 +9,13 @@ import GrowthIndicator from "@/app/components/admin-components/dashboard/GrowthI
 import Loader from "@/app/components/Loader";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/app/lib/dashboard-utils";
+
+// Keep the minus sign in front of the currency symbol for negative values.
+function formatSignedCurrency(amount: number): string {
+  const value = Number(amount) || 0;
+  return `${value < 0 ? "-" : ""}${formatCurrency(Math.abs(value))}`;
+}
+
 export default function AdminDashboardPage() {
   const apiUrl = useMemo(
     () => `/api/admin-apis/dashboard/summary?includeStats=true`,
@@ -49,7 +56,7 @@ export default function AdminDashboardPage() {
   const appRevenue = Number(
     stats.appRevenue ??
       stats.totalAppRevenue ??
-      Math.max(0, nombaBalance - walletBalance)
+      nombaBalance - walletBalance
   );
   const totalFunds = walletBalance + nombaBalance;
 
@@ -108,7 +115,7 @@ export default function AdminDashboardPage() {
           />
           <KPICard
             title="App Revenue"
-            value={formatCurrency(appRevenue)}
+            value={formatSignedCurrency(appRevenue)}
             icon="⇄"
             subtitle="Nomba balance − user wallets"
             className="border-l-4 border-l-destructive"
@@ -179,8 +186,12 @@ export default function AdminDashboardPage() {
             {" = "}
             App revenue:{" "}
             <span className="text-(--text-primary) font-medium">
-              {formatCurrency(appRevenue)}
+              {formatSignedCurrency(appRevenue)}
             </span>
+          </p>
+          <p className="mt-1">
+            A negative value means user wallets currently exceed the Nomba
+            balance.
           </p>
         </div>
       </div>

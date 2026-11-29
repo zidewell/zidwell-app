@@ -3,14 +3,45 @@ import { createClient } from "@supabase/supabase-js";
 import { getNombaToken } from "@/lib/nomba";
 import { transporter } from "@/lib/node-mailer";
 import bcrypt from "bcryptjs";
+import { createHash, timingSafeEqual } from "crypto";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
 
+function safeSecretEqual(provided: string, expected: string): boolean {
+  const providedHash = createHash("sha256").update(provided).digest();
+  const expectedHash = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(providedHash, expectedHash);
+}
+
+/**
+ * This route has no browser caller. If an internal secret is configured,
+ * require it. If none is configured, existing deployments keep working.
+ */
+function hasValidInternalSecret(req: NextRequest): boolean {
+  const configuredSecrets = [
+    process.env.INTERNAL_API_SECRET,
+    process.env.ONBOARDING_API_SECRET,
+  ].filter((value): value is string => Boolean(value));
+
+  if (configuredSecrets.length === 0) return true;
+
+  const provided =
+    req.headers.get("x-internal-api-secret") ||
+    req.headers.get("x-onboarding-secret") ||
+    "";
+
+  return configuredSecrets.some((secret) => safeSecretEqual(provided, secret));
+}
+
 export async function POST(req: NextRequest) {
   try {
+    if (!hasValidInternalSecret(req)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const token = await getNombaToken();
     if (!token) {
       return NextResponse.json(
@@ -83,6 +114,14 @@ export async function POST(req: NextRequest) {
     )}`;
     const hashedPin = await bcrypt.hash(transactionPin, 10);
 
+    // Preserve existing wallet/referral state on replay. The old upsert reset
+    // wallet_balance to 0 and regenerated referral data every time.
+    const { data: existingUser } = await supabase
+      .from("users")
+      .select("wallet_balance, zidcoin_balance, referral_code, created_at")
+      .eq("id", auth_id)
+      .maybeSingle();
+
     // ✅ 4. Upsert user profile
     const { data: userData, error: userError } = await supabase
       .from("users")
@@ -97,9 +136,9 @@ export async function POST(req: NextRequest) {
           admin_role: "user",
           transaction_pin: hashedPin,
           pin_set: true,
-          wallet_balance: 0,
-          zidcoin_balance: 20,
-          referral_code: generatedReferral,
+          wallet_balance: existingUser?.wallet_balance ?? 0,
+          zidcoin_balance: existingUser?.zidcoin_balance ?? 20,
+          referral_code: existingUser?.referral_code || generatedReferral,
           referred_by: referred_by || "",
           referral_source,
           bvn_verification: "verified",
@@ -107,7 +146,7 @@ export async function POST(req: NextRequest) {
           p_bank_code: bankCode || "",
           p_account_number: bankAccountNumber || "",
           p_account_name: bankAccountName || "",
-          created_at: new Date().toISOString(),
+          created_at: existingUser?.created_at || new Date().toISOString(),
         },
         { onConflict: "id" },
       )
@@ -146,19 +185,30 @@ export async function POST(req: NextRequest) {
     }
 
     // ✅ 6. Referral reward handling
+    // The old flow called a missing `add_zidcoin` RPC and then did a
+    // non-atomic `zidcoin_balance + 5` update. The replacement RPC writes both
+    // ZidCoin ledger rows and an idempotency marker in one transaction.
     if (referred_by) {
-      const { error: refError } = await supabase.rpc("add_zidcoin", {
-        ref_code: referred_by,
-        amount: 10,
-      });
+      const { data: bonusResult, error: refError } = await supabase.rpc(
+        "award_signup_referral_bonus",
+        {
+          p_new_user_id: auth_id,
+          p_referrer_code: referred_by,
+          p_idempotency_key: `signup_referral_${auth_id}`,
+        },
+      );
 
-      if (!refError) {
-        await supabase
-          .from("users")
-          .update({ zidcoin_balance: userData.zidcoin_balance + 5 })
-          .eq("id", auth_id);
-      } else {
-        console.error("❌ Referral RPC error:", refError);
+      if (refError) {
+        // Keep onboarding working if the migration has not been applied yet.
+        if (refError.code === "42883") {
+          console.warn(
+            "Referral bonus RPC is not installed yet; skipping signup bonus",
+          );
+        } else {
+          console.error("❌ Referral RPC error:", refError);
+        }
+      } else if (bonusResult && bonusResult.ok === false) {
+        console.warn("Referral bonus not awarded:", bonusResult);
       }
     }
 
