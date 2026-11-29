@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
+import { toast, BookkeepingToaster } from "./toast";
+import { format } from "date-fns";
 import { useJournal } from "@/app/context/JournalContext";
 import { JournalHeader } from "./JournalHeader";
 import { SummaryCard } from "./SummaryCard";
@@ -27,6 +29,16 @@ import { PeriodSummary } from "../journal/types";
 
 type TimeFilter = '7D' | '30D' | '60D' | '90D' | '180D' | 'All Time';
 
+const currencyFormatter = new Intl.NumberFormat("en-NG", {
+  style: "currency",
+  currency: "NGN",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const escapeCsv = (value: string | number | undefined | null) =>
+  `"${String(value ?? "").replace(/"/g, '""')}"`;
+
 export function JournalDashboard() {
   const {
     activeJournalType,
@@ -35,8 +47,11 @@ export function JournalDashboard() {
     getWeekSummary,
     getMonthSummary,
     getDaysSummary,
+    getEntriesForPeriod,
     walletBalance,
     loading,
+    error,
+    refetch,
   } = useJournal();
 
   const [showEntryForm, setShowEntryForm] = useState(false);
@@ -46,16 +61,27 @@ export function JournalDashboard() {
   const [editEntry, setEditEntry] = useState<any>(null);
   const [selectedFilter, setSelectedFilter] = useState<TimeFilter>('30D');
 
-  const allTime = getAllTimeSummary(activeJournalType);
-  const today = getTodaySummary(activeJournalType);
-  const week = getWeekSummary(activeJournalType);
-  const month = getMonthSummary(activeJournalType);
+  // Summaries are derived from all entries; memoise so filter changes don't
+  // re-scan the full transaction list on every render.
+  const allTime = useMemo(
+    () => getAllTimeSummary(activeJournalType),
+    [getAllTimeSummary, activeJournalType],
+  );
+  const today = useMemo(
+    () => getTodaySummary(activeJournalType),
+    [getTodaySummary, activeJournalType],
+  );
+  const week = useMemo(
+    () => getWeekSummary(activeJournalType),
+    [getWeekSummary, activeJournalType],
+  );
+  const month = useMemo(
+    () => getMonthSummary(activeJournalType),
+    [getMonthSummary, activeJournalType],
+  );
 
-  // Get filtered summary based on selected time filter
-  const getFilteredSummary = (filter: TimeFilter): PeriodSummary => {
-    if (filter === 'All Time') {
-      return allTime;
-    }
+  const filteredSummary = useMemo<PeriodSummary>(() => {
+    if (selectedFilter === 'All Time') return allTime;
     const daysMap: Record<Exclude<TimeFilter, 'All Time'>, number> = {
       '7D': 7,
       '30D': 30,
@@ -63,13 +89,44 @@ export function JournalDashboard() {
       '90D': 90,
       '180D': 180,
     };
-    return getDaysSummary(activeJournalType, daysMap[filter]);
-  };
-
-  const filteredSummary = getFilteredSummary(selectedFilter);
+    return getDaysSummary(activeJournalType, daysMap[selectedFilter]);
+  }, [selectedFilter, allTime, getDaysSummary, activeJournalType]);
 
   const handleExport = async (dateRange: { from: string; to: string }) => {
-    console.log("Exporting", dateRange);
+    try {
+      const fromDate = new Date(`${dateRange.from}T00:00:00`);
+      const toDate = new Date(`${dateRange.to}T23:59:59.999`);
+      const entries = getEntriesForPeriod(activeJournalType, fromDate, toDate);
+
+      const rows = [
+        ["Date", "Type", "Category", "Description", "Amount (NGN)", "Reference"],
+        ...entries.map((entry) => [
+          format(new Date(entry.date), "yyyy-MM-dd"),
+          entry.type,
+          entry.categoryName ?? "Uncategorized",
+          entry.note,
+          entry.amount.toFixed(2),
+          entry.reference ?? "",
+        ]),
+      ];
+      const csv = rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `bookkeeping-statement-${dateRange.from}-to-${dateRange.to}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      toast.success(
+        `Statement downloaded (${entries.length} ${entries.length === 1 ? "entry" : "entries"})`,
+      );
+    } catch (err) {
+      // The modal shows the error toast so feedback isn't duplicated.
+      throw err;
+    }
   };
 
   const handleDownloadCSV = () => {
@@ -82,14 +139,7 @@ export function JournalDashboard() {
     setShowEntryForm(true);
   };
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(Math.abs(value));
-  };
+  const formatCurrency = (value: number) => currencyFormatter.format(Math.abs(value));
 
   // Show loader while categories and wallet transactions are being fetched
   if (loading) {
@@ -102,7 +152,25 @@ export function JournalDashboard() {
 
   return (
     <div className="space-y-4 sm:space-y-6 md:space-y-8">
+      <BookkeepingToaster />
       <JournalHeader />
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-destructive/40 bg-destructive/10 text-sm text-destructive"
+        >
+          <span>Some bookkeeping data could not be loaded: {error}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            className="border-destructive/40 text-destructive"
+          >
+            Try again
+          </Button>
+        </div>
+      )}
 
       {/* WALLET BALANCE + SUMMARY CARDS in one row */}
       <div className="grid gap-2 sm:gap-3 md:gap-4 grid-cols-1 lg:grid-cols-3">
@@ -251,12 +319,7 @@ export function JournalDashboard() {
         >
           Recent Transactions
         </h2>
-        <RecentEntries
-          onEdit={(entry) => {
-            setEditEntry(entry);
-            setShowEntryForm(true);
-          }}
-        />
+        <RecentEntries />
       </div>
 
       {/* MODALS */}

@@ -16,7 +16,7 @@ export interface UnifiedTransaction {
   categoryId: string;
   categoryName?: string;
   note: string;
-  source: 'wallet';
+  source: 'wallet' | 'manual';
   journalType: JournalType;
   originalTransactionId?: string;
   walletTransactionType?: string;
@@ -210,6 +210,7 @@ export function useJournalStore() {
   const { userData, balance: userBalance } = useUserContextData();
 
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [manualEntries, setManualEntries] = useState<JournalEntry[]>([]);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [activeJournalType, setActiveJournalType] = useState<JournalType>('business');
   const [loading, setLoading] = useState(true);
@@ -277,6 +278,18 @@ export function useJournalStore() {
     }
   }, [userId]);
 
+  // ─── Fetch manual journal entries ───
+  const fetchManualEntries = useCallback(async (): Promise<JournalEntry[]> => {
+    if (!userId) return [];
+    try {
+      const data = await fetchWithAuth('/entries', {}, userId);
+      return Array.isArray(data) ? data as JournalEntry[] : [];
+    } catch (err) {
+      console.error('Error fetching journal entries:', err);
+      return [];
+    }
+  }, [userId]);
+
   // ─── Load everything in parallel ───
   const loadData = useCallback(async () => {
     if (!userId) {
@@ -289,28 +302,48 @@ export function useJournalStore() {
 
     try {
       // Fetch in parallel for speed
-      const [categoriesData, walletData, realBalance] = await Promise.all([
+      const [categoriesData, walletData, realBalance, entriesData] = await Promise.all([
         fetchWithAuth('/categories', {}, userId).catch(() => []),
         fetchWalletTransactions(),
         fetchRealWalletBalance(),
+        fetchManualEntries(),
       ]);
 
       const customCats = Array.isArray(categoriesData)
         ? categoriesData.filter((cat: Category) => cat.isCustom)
         : [];
 
-      // De-dupe by id (DEFAULT_CATEGORIES may overlap with server)
-      const seen = new Set<string>();
-      const merged: Category[] = [];
-      for (const cat of [...DEFAULT_CATEGORIES, ...customCats]) {
-        if (!seen.has(cat.id)) {
-          seen.add(cat.id);
+      // Custom categories override defaults with the same name (e.g. a
+      // favourited default is saved server-side as a user copy).
+      const customNames = new Map(
+        customCats.map(cat => [cat.name.toLowerCase(), cat]),
+      );
+      const defaultNames = new Set(
+        DEFAULT_CATEGORIES.map(cat => cat.name.toLowerCase()),
+      );
+      const merged: Category[] = customCats.filter(
+        cat => !defaultNames.has(cat.name.toLowerCase()),
+      );
+
+      for (const cat of DEFAULT_CATEGORIES) {
+        const savedCopy = customNames.get(cat.name.toLowerCase());
+        if (!savedCopy) {
           merged.push(cat);
+          continue;
         }
+        // Keep the stable default id so existing entries and wallet overrides
+        // keep resolving, while remembering the real DB row for mutations.
+        merged.push({
+          ...cat,
+          isFavorite: savedCopy.isFavorite ?? false,
+          favoriteOrder: savedCopy.favoriteOrder ?? 0,
+          serverId: savedCopy.id,
+        });
       }
 
       setCategories(merged);
       setWalletTransactions(walletData);
+      setManualEntries(entriesData);
       if (realBalance !== null) setRealWalletBalance(realBalance);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
@@ -318,13 +351,14 @@ export function useJournalStore() {
     } finally {
       setLoading(false);
     }
-  }, [userId, fetchWalletTransactions, fetchRealWalletBalance]);
+  }, [userId, fetchWalletTransactions, fetchRealWalletBalance, fetchManualEntries]);
 
   useEffect(() => {
     if (userId) {
       loadData();
     } else {
       setWalletTransactions([]);
+      setManualEntries([]);
       setCategories(DEFAULT_CATEGORIES);
       setRealWalletBalance(null);
       setLoading(false);
@@ -344,27 +378,58 @@ export function useJournalStore() {
 
   const updateCategory = useCallback(async (id: string, updates: Partial<Category>) => {
     if (!userId) throw new Error('User not authenticated');
-    const data = await fetchWithAuth(`/categories/${id}`, {
+    const current = categories.find(c => c.id === id);
+    const serverId = current?.serverId ?? id;
+    const data = await fetchWithAuth(`/categories/${serverId}`, {
       method: 'PUT',
       body: JSON.stringify({ ...updates, userId }),
     }, userId);
-    setCategories(prev => prev.map(c => c.id === id ? { ...c, ...data } : c));
-    return data;
-  }, [userId]);
+    const updated: Category = {
+      ...data as Category,
+      // A system category is copied to a new DB row the first time it is
+      // saved. Keep the original client id so existing entries still resolve.
+      serverId: (data as Category).id === serverId ? current?.serverId : (data as Category).id,
+    };
+    setCategories(prev => prev.map(c => c.id === id ? updated : c));
+    return updated;
+  }, [userId, categories]);
 
   const deleteCategory = useCallback(async (id: string) => {
     if (!userId) throw new Error('User not authenticated');
-    await fetchWithAuth(`/categories/${id}`, { method: 'DELETE' }, userId);
+    const serverId = categories.find(c => c.id === id)?.serverId ?? id;
+    await fetchWithAuth(`/categories/${serverId}`, { method: 'DELETE' }, userId);
     setCategories(prev => prev.filter(c => c.id !== id));
-  }, [userId]);
+  }, [userId, categories]);
 
-  // ─── Hide / unhide wallet transactions ───
+  const toggleCategoryFavorite = useCallback(async (category: Category) => {
+    const isFavorite = !category.isFavorite;
+    const favoriteOrder = isFavorite
+      ? Math.max(0, ...categories.map(c => c.favoriteOrder ?? 0)) + 1
+      : 0;
+    const updated = await updateCategory(category.id, {
+      name: category.name,
+      icon: category.icon,
+      type: category.type,
+      isFavorite,
+      favoriteOrder,
+    });
+    return { updated, isFavorite };
+  }, [categories, updateCategory]);
+
+  // ─── Remove an entry: hide synced wallet transactions, delete manual ones ───
   const deleteEntry = useCallback(async (id: string) => {
     if (!userId) throw new Error('User not authenticated');
-    if (!id.startsWith('wallet_')) throw new Error('Only wallet transactions can be hidden');
-    const next = hiddenEntries.includes(id) ? hiddenEntries : [...hiddenEntries, id];
-    setHiddenEntries(next);
-    localStorage.setItem(`hidden_wallet_entries_${userId}`, JSON.stringify(next));
+
+    if (id.startsWith('wallet_')) {
+      const next = hiddenEntries.includes(id) ? hiddenEntries : [...hiddenEntries, id];
+      setHiddenEntries(next);
+      localStorage.setItem(`hidden_wallet_entries_${userId}`, JSON.stringify(next));
+      return 'hidden' as const;
+    }
+
+    await fetchWithAuth(`/entries/${id}`, { method: 'DELETE' }, userId);
+    setManualEntries(prev => prev.filter(entry => entry.id !== id));
+    return 'deleted' as const;
   }, [userId, hiddenEntries]);
 
   const updateWalletEntry = useCallback(async (transactionId: string, categoryId: string) => {
@@ -375,22 +440,37 @@ export function useJournalStore() {
     return true;
   }, [userId, categoryOverrides]);
 
-  // ─── Manual entry stubs (unchanged behavior) ───
-  const addEntry = useCallback(async (_entry: Omit<JournalEntry, 'id' | 'createdAt'>) => {
-    throw new Error('Manual entries are disabled. All entries come from wallet transactions.');
-  }, []);
+  // ─── Manual entries ───
+  const addEntry = useCallback(async (entry: Omit<JournalEntry, 'id' | 'createdAt'>) => {
+    if (!userId) throw new Error('User not authenticated');
+    const data = await fetchWithAuth('/entries', {
+      method: 'POST',
+      body: JSON.stringify({ ...entry, userId }),
+    }, userId);
+    const created = data as JournalEntry;
+    setManualEntries(prev => [created, ...prev]);
+    return created;
+  }, [userId]);
 
-  const updateEntry = useCallback(async (_id: string, _updates: any) => {
-    throw new Error('Manual entry updates are disabled.');
-  }, []);
+  const updateEntry = useCallback(async (id: string, updates: Partial<JournalEntry>) => {
+    if (!userId) throw new Error('User not authenticated');
+    if (id.startsWith('wallet_')) {
+      throw new Error('Auto-synced transactions can only have their category changed.');
+    }
+    const data = await fetchWithAuth(`/entries/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ ...updates, userId }),
+    }, userId);
+    const updated = data as JournalEntry;
+    setManualEntries(prev => prev.map(entry => entry.id === id ? updated : entry));
+    return updated;
+  }, [userId]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // UNIFIED ENTRIES — the single source for everything
   // ─────────────────────────────────────────────────────────────────────────
 
   const unifiedEntries: UnifiedTransaction[] = useMemo(() => {
-    if (!walletTransactions.length) return [];
-
     const categoryById = new Map(categories.map(c => [c.id, c]));
     const categoryByName = new Map(categories.map(c => [c.name.toLowerCase(), c]));
     const hiddenSet = new Set(hiddenEntries);
@@ -447,9 +527,23 @@ export function useJournalStore() {
       });
     }
 
+    for (const entry of manualEntries) {
+      result.push({
+        id: entry.id,
+        date: entry.date,
+        type: entry.type,
+        amount: entry.amount,
+        categoryId: entry.categoryId,
+        categoryName: categoryById.get(entry.categoryId)?.name ?? 'Uncategorized',
+        note: entry.note ?? (entry.type === 'income' ? 'Income' : 'Expense'),
+        source: 'manual',
+        journalType: entry.journalType,
+      });
+    }
+
     result.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     return result;
-  }, [walletTransactions, categories, activeJournalType, categoryOverrides, hiddenEntries]);
+  }, [walletTransactions, manualEntries, categories, activeJournalType, categoryOverrides, hiddenEntries]);
 
   // ─── Period helpers ───
 
@@ -525,8 +619,9 @@ export function useJournalStore() {
   ) => {
     const entries = getEntriesForPeriod(jt, startDate, endDate).filter(e => e.type === 'expense');
     const map = new Map<string, { name: string; value: number; category?: Category }>();
+    const categoryById = new Map(categories.map(c => [c.id, c]));
     for (const e of entries) {
-      const cat = categories.find(c => c.id === e.categoryId);
+      const cat = categoryById.get(e.categoryId);
       const name = cat?.name || e.categoryName || 'Other';
       const existing = map.get(name);
       if (existing) existing.value += e.amount;
@@ -549,7 +644,7 @@ export function useJournalStore() {
   const walletBalance = realWalletBalance !== null ? realWalletBalance : (userBalance ?? 0);
 
   return {
-    entries: [],
+    entries: manualEntries,
     categories,
     activeJournalType,
     setActiveJournalType,
@@ -570,6 +665,7 @@ export function useJournalStore() {
     addCategory,
     updateCategory,
     deleteCategory,
+    toggleCategoryFavorite,
 
     getFilteredEntries,
     getEntriesForPeriod,

@@ -34,6 +34,8 @@ export async function GET(request: NextRequest) {
       icon: cat.icon,
       type: cat.type,
       isCustom: cat.is_custom,
+      isFavorite: cat.is_favorite ?? false,
+      favoriteOrder: cat.favorite_order ?? 0,
       user_id: cat.user_id
     })) || [];
 
@@ -116,6 +118,8 @@ export async function POST(request: NextRequest) {
       icon: data.icon,
       type: data.type,
       isCustom: data.is_custom,
+      isFavorite: data.is_favorite ?? false,
+      favoriteOrder: data.favorite_order ?? 0,
       user_id: data.user_id
     };
 

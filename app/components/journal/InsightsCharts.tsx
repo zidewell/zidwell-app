@@ -67,34 +67,69 @@ function consolidateCategoryData(data: { name: string; value: number; category?:
   return main;
 }
 
+const formatCurrency = (value: number) => {
+  if (value >= 1000000) return `₦${(value / 1000000).toFixed(1)}M`;
+  if (value >= 1000) return `₦${(value / 1000).toFixed(0)}K`;
+  return `₦${value.toFixed(0)}`;
+};
+
+function CustomTooltip({ active, payload, label }: any) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-lg p-3 shadow-pop bg-(--bg-primary) border border-(--border-color) squircle-sm">
+      <p className="font-medium text-sm mb-2 text-(--text-primary)">{label}</p>
+      {payload.map((entry: any, index: number) => (
+        <p key={index} className="text-sm" style={{ color: entry.color }}>
+          {entry.name}: {formatCurrency(entry.value)}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function LegendItem({ color, name, value, percent }: any) {
+  return (
+    <div className="flex items-center gap-2 min-w-0">
+      <span
+        className="shrink-0 w-3 h-3 rounded-full"
+        style={{ backgroundColor: color }}
+      />
+      <span className="text-xs text-(--text-secondary) truncate">{name}</span>
+      <span className="text-xs font-medium text-(--text-primary) shrink-0">
+        {percent ? `${(percent * 100).toFixed(0)}%` : formatCurrency(value)}
+      </span>
+    </div>
+  );
+}
+
+function getDateRange(filterType: TimeFilter) {
+  const today = new Date();
+  switch (filterType) {
+    case "daily":
+      return { start: startOfDay(today), end: endOfDay(today) };
+    case "weekly":
+      return {
+        start: startOfWeek(today, { weekStartsOn: 1 }),
+        end: endOfWeek(today, { weekStartsOn: 1 }),
+      };
+    case "monthly":
+      return { start: startOfMonth(today), end: endOfMonth(today) };
+    case "yearly":
+      return { start: startOfYear(today), end: endOfYear(today) };
+  }
+}
+
 export function InsightsCharts() {
   const {
     activeJournalType,
     getCategoryBreakdown,
     getEntriesForPeriod,
-    calculateSummary,
   } = useJournal();
   const [filter, setFilter] = useState<TimeFilter>("weekly");
   const [activePieIndex, setActivePieIndex] = useState<number | null>(null);
 
-  const getDateRange = (filterType: TimeFilter) => {
-    const today = new Date();
-    switch (filterType) {
-      case "daily":
-        return { start: startOfDay(today), end: endOfDay(today) };
-      case "weekly":
-        return {
-          start: startOfWeek(today, { weekStartsOn: 1 }),
-          end: endOfWeek(today, { weekStartsOn: 1 }),
-        };
-      case "monthly":
-        return { start: startOfMonth(today), end: endOfMonth(today) };
-      case "yearly":
-        return { start: startOfYear(today), end: endOfYear(today) };
-    }
-  };
-
-  const { start, end } = getDateRange(filter);
+  // Date boundaries only change when the filter changes, not on every render.
+  const { start, end } = useMemo(() => getDateRange(filter), [filter]);
 
   const rawCategoryData = useMemo(() => {
     return getCategoryBreakdown(activeJournalType, start, end);
@@ -104,8 +139,16 @@ export function InsightsCharts() {
     return consolidateCategoryData(rawCategoryData);
   }, [rawCategoryData]);
 
+  const categoryTotal = useMemo(
+    () => categoryData.reduce((sum, item) => sum + item.value, 0),
+    [categoryData],
+  );
+
   const incomeVsExpenseData = useMemo(() => {
-    const entries = getEntriesForPeriod(activeJournalType, start, end);
+    const entries = getEntriesForPeriod(activeJournalType, start, end).map((entry) => ({
+      ...entry,
+      timestamp: parseISO(entry.date).getTime(),
+    }));
 
     let intervals: Date[];
     let formatStr: string;
@@ -151,93 +194,53 @@ export function InsightsCharts() {
             ? endOfMonth(date)
             : endOfDay(date);
 
-      const periodEntries = entries.filter((e) => {
-        const entryDate = parseISO(e.date);
-        return entryDate >= periodStart && entryDate <= periodEnd;
-      });
+      const from = periodStart.getTime();
+      const to = periodEnd.getTime();
+      let income = 0;
+      let expenses = 0;
+      for (const entry of entries) {
+        if (entry.timestamp < from || entry.timestamp > to) continue;
+        if (entry.type === "income") income += entry.amount;
+        else expenses += entry.amount;
+      }
 
-      return {
-        name: format(date, formatStr),
-        income: periodEntries
-          .filter((e) => e.type === "income")
-          .reduce((s, e) => s + e.amount, 0),
-        expenses: periodEntries
-          .filter((e) => e.type === "expense")
-          .reduce((s, e) => s + e.amount, 0),
-      };
+      return { name: format(date, formatStr), income, expenses };
     });
   }, [activeJournalType, start, end, filter, getEntriesForPeriod]);
 
   const trendData = useMemo(() => {
-    const entries = getEntriesForPeriod(
-      activeJournalType,
-      startOfYear(new Date()),
-      endOfYear(new Date()),
-    );
-    const months = eachMonthOfInterval({
-      start: startOfYear(new Date()),
-      end: endOfYear(new Date()),
-    });
+    const yearStart = startOfYear(new Date());
+    const yearEnd = endOfYear(new Date());
+    const entries = getEntriesForPeriod(activeJournalType, yearStart, yearEnd);
+    const months = eachMonthOfInterval({ start: yearStart, end: yearEnd });
+    const monthRanges = months.map((month) => ({
+      start: startOfMonth(month).getTime(),
+      end: endOfMonth(month).getTime(),
+    }));
+
+    // Parse each date once and bucket entries in a single pass.
+    const buckets = monthRanges.map(() => ({ income: 0, expenses: 0 }));
+    for (const entry of entries) {
+      const timestamp = parseISO(entry.date).getTime();
+      const index = monthRanges.findIndex(
+        (range) => timestamp >= range.start && timestamp <= range.end,
+      );
+      if (index === -1) continue;
+      if (entry.type === "income") buckets[index].income += entry.amount;
+      else buckets[index].expenses += entry.amount;
+    }
 
     let runningBalance = 0;
-    return months.map((month) => {
-      const monthEntries = entries.filter((e) => {
-        const entryDate = parseISO(e.date);
-        return (
-          entryDate >= startOfMonth(month) && entryDate <= endOfMonth(month)
-        );
-      });
-
-      const summary = calculateSummary(monthEntries);
-      runningBalance += summary.net;
-
+    return months.map((month, index) => {
+      const net = buckets[index].income - buckets[index].expenses;
+      runningBalance += net;
       return {
         name: format(month, "MMM"),
         balance: runningBalance,
-        net: summary.net,
+        net,
       };
     });
-  }, [activeJournalType, getEntriesForPeriod, calculateSummary]);
-
-  const formatCurrency = (value: number) => {
-    if (value >= 1000000) return `₦${(value / 1000000).toFixed(1)}M`;
-    if (value >= 1000) return `₦${(value / 1000).toFixed(0)}K`;
-    return `₦${value.toFixed(0)}`;
-  };
-
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="rounded-lg p-3 shadow-pop bg-(--bg-primary) border border-(--border-color) squircle-sm">
-          <p className="font-medium text-sm mb-2 text-(--text-primary)">
-            {label}
-          </p>
-          {payload.map((entry: any, index: number) => (
-            <p key={index} className="text-sm" style={{ color: entry.color }}>
-              {entry.name}: {formatCurrency(entry.value)}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
-
-  // Custom legend item renderer
-  const LegendItem = ({ color, name, value, percent }: any) => (
-    <div className="flex items-center gap-2 min-w-0">
-      <span
-        className="shrink-0 w-3 h-3 rounded-full"
-        style={{ backgroundColor: color }}
-      />
-      <span className="text-xs text-(--text-secondary) truncate">
-        {name}
-      </span>
-      <span className="text-xs font-medium text-(--text-primary) shrink-0">
-        {percent ? `${(percent * 100).toFixed(0)}%` : formatCurrency(value)}
-      </span>
-    </div>
-  );
+  }, [activeJournalType, getEntriesForPeriod]);
 
   return (
     <div className="space-y-6">
@@ -308,8 +311,7 @@ export function InsightsCharts() {
               {/* Custom Legend Grid — No More Stacking */}
               <div className="w-full sm:w-1/2 grid grid-cols-1 xs:grid-cols-2 gap-2 max-h-[220px] overflow-y-auto pr-1">
                 {categoryData.map((entry, index) => {
-                  const total = categoryData.reduce((s, d) => s + d.value, 0);
-                  const percent = total > 0 ? entry.value / total : 0;
+                  const percent = categoryTotal > 0 ? entry.value / categoryTotal : 0;
                   return (
                     <LegendItem
                       key={entry.name}

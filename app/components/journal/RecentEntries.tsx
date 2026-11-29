@@ -2,31 +2,11 @@
 import { format, parseISO } from "date-fns";
 import {
   Trash2,
-  Pencil,
   Wallet as WalletIcon,
   Edit2,
-  ArrowUpRight,
-  ArrowDownLeft,
-  Send,
-  CreditCard,
-  Smartphone,
-  Zap,
-  Wifi,
-  Tv,
-  Droplet,
-  Home,
-  ShoppingBag,
-  Car,
-  Film,
-  Heart,
-  Book,
-  Briefcase,
-  Gift,
-  RefreshCw,
-  DollarSign,
   ChevronDown,
-  Loader2,
 } from "lucide-react";
+import { toast } from "./toast";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { useJournal } from "@/app/context/JournalContext";
@@ -35,9 +15,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import Swal from "sweetalert2";
 
 interface RecentEntriesProps {
-  onEdit?: (entry: any) => void;
   limit?: number;
 }
+
+const currencyFormatter = new Intl.NumberFormat("en-NG", {
+  style: "currency",
+  currency: "NGN",
+  minimumFractionDigits: 0,
+});
 
 // Map transaction types to display names (fallback when category is missing)
 const getDisplayCategoryNameFromType = (
@@ -107,19 +92,19 @@ const getIconColor = (type: string) => {
   return "var(--destructive)";
 };
 
-export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
+export function RecentEntries({ limit }: RecentEntriesProps) {
   const {
     unifiedEntries,
     categories,
     deleteEntry,
-    refetch,
+    updateEntry,
     updateWalletEntry,
   } = useJournal();
   const [editingEntry, setEditingEntry] = useState<any>(null);
   const [selectedCategory, setSelectedCategory] = useState("");
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [visibleCount, setVisibleCount] = useState(limit || 5);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
 
   // Create maps for quick lookup
   const categoryMap = useMemo(() => {
@@ -132,61 +117,54 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
     return { byName, byId };
   }, [categories]);
 
+  const editableCategories = useMemo(() => {
+    if (!editingEntry) return [];
+    return categories.filter(
+      (cat) => cat.type === editingEntry.type || cat.type === "both",
+    );
+  }, [categories, editingEntry]);
+
   // Get visible entries based on count
-  const visibleEntries = unifiedEntries.slice(0, visibleCount);
+  const visibleEntries = useMemo(
+    () => unifiedEntries.slice(0, visibleCount),
+    [unifiedEntries, visibleCount],
+  );
   const hasMore = visibleCount < unifiedEntries.length;
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-      minimumFractionDigits: 0,
-    }).format(value);
-  };
+  const formatCurrency = (value: number) => currencyFormatter.format(value);
 
   const handleDelete = async (entry: any) => {
+    if (busyEntryId) return;
     const result = await Swal.fire({
       title: "Are you sure?",
-      html: `You are about to delete this transaction:<br/><strong>${getDisplayText(entry)}</strong><br/>Amount: ${formatCurrency(entry.amount)}`,
+      html: `You are about to remove this transaction:<br/><strong>${getDisplayText(entry)}</strong><br/>Amount: ${formatCurrency(entry.amount)}`,
       icon: "warning",
       showCancelButton: true,
       confirmButtonColor: "var(--destructive)",
       cancelButtonColor: "var(--text-secondary)",
-      confirmButtonText: "Yes, delete it!",
+      confirmButtonText: "Yes, remove it",
       cancelButtonText: "Cancel",
       background: "var(--bg-primary)",
-      customClass: {
-        popup: "squircle-lg",
-      },
+      color: "var(--text-primary)",
+      customClass: { popup: "squircle-lg" },
     });
 
-    if (result.isConfirmed) {
-      if (entry.source === "wallet") {
-        await deleteEntry(entry.id);
-        await Swal.fire({
-          title: "Hidden!",
-          text: "Transaction has been hidden from your journal.",
-          icon: "success",
-          confirmButtonColor: "var(--color-accent-yellow)",
-          background: "var(--bg-primary)",
-          timer: 2000,
-          showConfirmButton: true,
-          customClass: { popup: "squircle-lg" },
-        });
-      } else {
-        await deleteEntry(entry.id);
-        await Swal.fire({
-          title: "Deleted!",
-          text: "Transaction has been deleted successfully.",
-          icon: "success",
-          confirmButtonColor: "var(--color-accent-yellow)",
-          background: "var(--bg-primary)",
-          timer: 2000,
-          showConfirmButton: true,
-          customClass: { popup: "squircle-lg" },
-        });
-      }
-      await refetch();
+    if (!result.isConfirmed) return;
+
+    setBusyEntryId(entry.id);
+    try {
+      const outcome = await deleteEntry(entry.id);
+      toast.success(
+        outcome === "hidden"
+          ? "Transaction hidden from your journal"
+          : "Transaction deleted successfully",
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not remove transaction",
+      );
+    } finally {
+      setBusyEntryId(null);
     }
   };
 
@@ -197,39 +175,40 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
   };
 
   const handleUpdateCategory = async () => {
-    if (!editingEntry || !selectedCategory) return;
+    if (!editingEntry || !selectedCategory || busyEntryId) return;
 
-    if (editingEntry.source === "wallet") {
-      await updateWalletEntry(
-        editingEntry.originalTransactionId,
-        selectedCategory,
-      );
-    } else if (onEdit) {
-      onEdit(editingEntry);
+    const previousCategory = editingEntry.categoryId;
+    if (selectedCategory === previousCategory) {
+      setShowEditDialog(false);
+      setEditingEntry(null);
+      toast.info("Category unchanged");
+      return;
     }
 
-    setShowEditDialog(false);
-    setEditingEntry(null);
-
-    await Swal.fire({
-      title: "Updated!",
-      text: "Category has been updated successfully.",
-      icon: "success",
-      confirmButtonColor: "var(--color-accent-yellow)",
-      background: "var(--bg-primary)",
-      timer: 1500,
-      showConfirmButton: true,
-      customClass: { popup: "squircle-lg" },
-    });
-
-    await refetch();
+    setBusyEntryId(editingEntry.id);
+    try {
+      if (editingEntry.source === "wallet") {
+        await updateWalletEntry(
+          editingEntry.originalTransactionId,
+          selectedCategory,
+        );
+      } else {
+        await updateEntry(editingEntry.id, { categoryId: selectedCategory });
+      }
+      toast.success("Transaction category updated");
+      setShowEditDialog(false);
+      setEditingEntry(null);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not update category",
+      );
+    } finally {
+      setBusyEntryId(null);
+    }
   };
 
-  const handleLoadMore = async () => {
-    setIsLoadingMore(true);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    setVisibleCount((prev) => prev + 5);
-    setIsLoadingMore(false);
+  const handleLoadMore = () => {
+    setVisibleCount((prev) => prev + 10);
   };
 
   // Get the primary display text - prioritize narration/description
@@ -289,9 +268,11 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
 
   if (unifiedEntries.length === 0) {
     return (
-      <div className="p-8 text-center">
-        <p className="text-(--text-secondary)">
-          No entries yet. Start journaling or make wallet transactions!
+      <div className="p-8 text-center rounded-2xl border border-(--border-color) bg-(--bg-primary)">
+        <WalletIcon className="w-10 h-10 mx-auto mb-3 text-(--text-secondary) opacity-60" />
+        <p className="font-medium text-(--text-primary)">No transactions yet</p>
+        <p className="text-sm text-(--text-secondary) mt-1">
+          Add an entry manually or make a wallet transaction to see it here.
         </p>
       </div>
     );
@@ -379,18 +360,22 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-(--color-accent-yellow) hover:bg-(--bg-secondary)"
+                    className="h-9 w-9 text-(--color-accent-yellow) hover:bg-(--bg-secondary)"
                     onClick={() => handleEditCategory(entry)}
-                    title="Edit Category"
+                    disabled={busyEntryId === entry.id}
+                    aria-label={`Change category for ${getDisplayText(entry)}`}
+                    title="Change category"
                   >
                     <Edit2 className="h-4 w-4" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-destructive hover:bg-(--bg-secondary)"
+                    className="h-9 w-9 text-destructive hover:bg-(--bg-secondary)"
                     onClick={() => handleDelete(entry)}
-                    title="Delete Entry"
+                    disabled={busyEntryId === entry.id}
+                    aria-label={`Remove ${getDisplayText(entry)}`}
+                    title={entry.source === "wallet" ? "Hide from journal" : "Delete entry"}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -405,20 +390,10 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
           <div className="text-center flex flex-col items-center justify-center pt-4">
             <button
               onClick={handleLoadMore}
-              disabled={isLoadingMore}
               className="px-6 sm:px-8 py-2 font-medium rounded-md transition-colors text-sm flex items-center gap-2 bg-(--bg-secondary) text-(--color-accent-yellow) border border-(--border-color) squircle-md hover:bg-(--bg-secondary)/80"
-            >0
-              {isLoadingMore ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Loading...
-                </>
-              ) : (
-                <>
-                  Load More
-                  <ChevronDown className="w-4 h-4" />
-                </>
-              )}
+            >
+              Load more ({Math.min(10, unifiedEntries.length - visibleCount)})
+              <ChevronDown className="w-4 h-4" />
             </button>
             <p className="text-xs mt-2 text-(--text-secondary)">
               Showing {visibleCount} of {unifiedEntries.length} entries
@@ -472,12 +447,7 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
                   Select Category
                 </label>
                 <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
-                  {categories
-                    .filter(
-                      (cat) =>
-                        cat.type === editingEntry.type || cat.type === "both",
-                    )
-                    .map((cat) => (
+                  {editableCategories.map((cat) => (
                       <button
                         key={cat.id}
                         type="button"
@@ -500,10 +470,10 @@ export function RecentEntries({ onEdit, limit }: RecentEntriesProps) {
 
               <Button
                 onClick={handleUpdateCategory}
-                disabled={!selectedCategory}
-                className="w-full font-semibold h-12 bg-(--color-accent-yellow) text-(--color-ink) hover:bg-(--color-accent-yellow)/90 squircle-md"
+                disabled={!selectedCategory || !!busyEntryId}
+                className="w-full font-semibold h-12 bg-(--color-accent-yellow) text-(--color-ink) hover:bg-(--color-accent-yellow)/90 squircle-md disabled:opacity-60"
               >
-                Update Category
+                {busyEntryId ? "Updating..." : "Update Category"}
               </Button>
             </div>
           )}
