@@ -494,6 +494,8 @@ export default function UsersPage() {
   const [page, setPage] = useState(1);
   const [category, setCategory] = useState<UserCategory>("all");
   const [roleFilter, setRoleFilter] = useState("");
+  const [exportCategory, setExportCategory] = useState("active_users");
+  const [exporting, setExporting] = useState(false);
   const [editUser, setEditUser] = useState<any>(null);
   const [showAddUser, setShowAddUser] = useState(false);
 
@@ -555,6 +557,9 @@ export default function UsersPage() {
     currentRole === "operations_admin" ||
     currentRole === "support_admin";
   const canAssignSuperAdmin = currentRole === "super_admin";
+  const canExportUsers = ["super_admin", "operations_admin", "support_admin"].includes(
+    currentRole ?? "",
+  );
 
   const filterKey = `${appliedSearch}|${category}|${roleFilter}`;
 
@@ -562,6 +567,16 @@ export default function UsersPage() {
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey]);
+
+  useEffect(() => {
+    const exportMap: Record<UserCategory, string> = {
+      all: "all_users",
+      verified: "verified",
+      unverified: "unverified",
+      pending_kyc: "pending_kyc",
+    };
+    setExportCategory(exportMap[category]);
+  }, [category]);
 
   const apiUrl = useMemo(() => {
     const params = new URLSearchParams({
@@ -614,6 +629,55 @@ export default function UsersPage() {
   const clearSearch = () => {
     setSearchInput("");
     setAppliedSearch("");
+  };
+
+  const handleDownloadUsers = async () => {
+    setExporting(true);
+    try {
+      const params = new URLSearchParams({ category: exportCategory });
+      if (appliedSearch) params.set("search", appliedSearch);
+      if (roleFilter) params.set("role", roleFilter);
+
+      const response = await fetch(`/api/admin-apis/users/export?${params.toString()}`);
+      if (response.status === 404) {
+        Swal.fire({
+          icon: "info",
+          title: "No users found",
+          text: "No users match the selected download filters.",
+        });
+        return;
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload?.error || "Failed to download users");
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+      const filename = filenameMatch?.[1] || `${exportCategory}_users.csv`;
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+
+      Swal.fire({
+        toast: true,
+        position: "top-end",
+        icon: "success",
+        title: "Download started",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch (error: any) {
+      Swal.fire("Export failed", error?.message || "Please try again", "error");
+    } finally {
+      setExporting(false);
+    }
   };
 
   // ═══════════════════════════════════════════════════════════════
@@ -1384,10 +1448,35 @@ export default function UsersPage() {
           <h2 className="text-xl sm:text-2xl font-semibold font-(--font-space-grotesk) text-(--text-primary)">
             Users
           </h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => mutate()}>
               🔄 Refresh
             </Button>
+            {canExportUsers && (
+              <>
+                <select
+                  aria-label="User list to download"
+                  value={exportCategory}
+                  onChange={(event) => setExportCategory(event.target.value)}
+                  className="h-9 rounded-md border border-(--border-color) bg-(--bg-primary) px-3 text-sm text-(--text-primary)"
+                >
+                  <option value="all_users">All users</option>
+                  <option value="active_users">Active users (not blocked)</option>
+                  <option value="unverified">Unverified users</option>
+                  <option value="verified">Verified users</option>
+                  <option value="pending_kyc">Pending KYC</option>
+                  <option value="verified_active">Verified active users</option>
+                  <option value="verified_inactive">Verified inactive users</option>
+                </select>
+                <Button
+                  variant="outline"
+                  disabled={exporting}
+                  onClick={handleDownloadUsers}
+                >
+                  {exporting ? "Downloading..." : "⬇ Download CSV"}
+                </Button>
+              </>
+            )}
             {canCreateUser && (
               <Button onClick={() => setShowAddUser(true)}>➕ Add User</Button>
             )}

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import fetcher from "@/app/lib/fetcher";
+import AdminLayout from "@/app/components/admin-components/layout";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 
@@ -67,7 +68,8 @@ export default function AdminBookkeepingPage() {
   }
 
   return (
-    <div className="space-y-8 p-6 text-neutral-100">
+    <AdminLayout>
+      <div className="space-y-8 p-6 text-(--text-primary)">
       <div>
         <h1 className="text-2xl font-semibold">Bookkeeping Alerts</h1>
         <p className="mt-1 text-sm text-neutral-400">
@@ -224,7 +226,8 @@ export default function AdminBookkeepingPage() {
           </table>
         </div>
       </section>
-    </div>
+      </div>
+    </AdminLayout>
   );
 }
 

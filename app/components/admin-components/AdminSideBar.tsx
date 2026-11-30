@@ -1,7 +1,8 @@
 // app/components/admin-components/AdminSideBar.tsx
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
@@ -21,11 +22,11 @@ import {
   TrendingUp,
   ClipboardList,
   ShieldAlert,
-  MessageSquare,   // for future Disputes
-  Bell,            // for future Notifications
-  RefreshCw,       // for future Reconciliation
-  type LucideIcon,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
   Landmark,
+  type LucideIcon,
 } from "lucide-react";
 
 interface NavItem {
@@ -34,34 +35,47 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/admin",                     label: "Dashboard",          icon: LayoutDashboard },
-  { href: "/admin/users",               label: "Users",              icon: Users },
-  { href: "/admin/analytics/users",     label: "Users Analytics",    icon: ChartLine },
-  { href: "/admin/subscribers",         label: "Subscribers",        icon: UserCheck },
-  { href: "/admin/wallets",             label: "Wallets",            icon: Wallet },
-  { href: "/admin/transactions",        label: "Transactions",       icon: ArrowLeftRight },
-  { href: "/admin/bookkeeping",         label: "Bookkeeping",        icon: RefreshCw },
-  { href: "/admin/provider",               label: "Nomba Transactions", icon: Landmark },   // ← new
-  { href: "/admin/contracts",           label: "Contracts",          icon: FileSignature },
-  { href: "/admin/invoices",            label: "Invoices",           icon: FileText },
-  { href: "/admin/receipts",            label: "Receipts",           icon: Receipt },
-  { href: "/admin/tax-filings",         label: "Tax Filings",        icon: FileSpreadsheet },
-  { href: "/admin/kyc",                 label: "KYC",                icon: ShieldCheck },
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
 
-  // ❌ Temporarily disabled — uncomment to re-enable
-  // { href: "/admin/disputes-supports", label: "Disputes & Support", icon: MessageSquare },
-  // { href: "/admin/notifications",     label: "Notifications",      icon: Bell },
-
-  { href: "/admin/funding-logs",        label: "Funding Logs",       icon: TrendingUp },
-
-  // ❌ Temporarily disabled — uncomment to re-enable
-  // { href: "/admin/reconciliation",    label: "Reconciliation",     icon: RefreshCw },
-
-  { href: "/admin/audit-logs",          label: "Audit Logs",         icon: ClipboardList },
-  { href: "/admin/admins",              label: "Admins",             icon: ShieldAlert },
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Overview",
+    items: [
+      { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/admin/users", label: "Users", icon: Users },
+      { href: "/admin/analytics/users", label: "Users Analytics", icon: ChartLine },
+      { href: "/admin/subscribers", label: "Subscribers", icon: UserCheck },
+    ],
+  },
+  {
+    label: "Money",
+    items: [
+      { href: "/admin/wallets", label: "Wallets", icon: Wallet },
+      { href: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight },
+      { href: "/admin/bookkeeping", label: "Bookkeeping", icon: RefreshCw },
+      { href: "/admin/provider", label: "Nomba Transactions", icon: Landmark },
+      { href: "/admin/contracts", label: "Contracts", icon: FileSignature },
+      { href: "/admin/invoices", label: "Invoices", icon: FileText },
+      { href: "/admin/receipts", label: "Receipts", icon: Receipt },
+      { href: "/admin/tax-filings", label: "Tax Filings", icon: FileSpreadsheet },
+      { href: "/admin/funding-logs", label: "Funding Logs", icon: TrendingUp },
+    ],
+  },
+  {
+    label: "Compliance",
+    items: [
+      { href: "/admin/kyc", label: "KYC", icon: ShieldCheck },
+      { href: "/admin/audit-logs", label: "Audit Logs", icon: ClipboardList },
+      { href: "/admin/admins", label: "Admins", icon: ShieldAlert },
+    ],
+  },
 ];
-// Convert role to display label
+
+const STORAGE_KEY = "zidwell-admin-sidebar-collapsed";
+
 function formatRole(role: string | null | undefined): string {
   if (!role) return "Admin";
   return role
@@ -69,7 +83,6 @@ function formatRole(role: string | null | undefined): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-// Get initials from a name
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "A";
@@ -77,11 +90,29 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export default function AdminSideBar({ mobileOpen = false, onMobileClose }: { mobileOpen?: boolean; onMobileClose?: () => void }) {
+export default function AdminSideBar({
+  mobileOpen = false,
+  onMobileClose,
+}: {
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
+}) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
 
-  // Fetch admin user info
+  useEffect(() => {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved !== null) setCollapsed(saved === "true");
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((current) => {
+      const next = !current;
+      window.localStorage.setItem(STORAGE_KEY, String(next));
+      return next;
+    });
+  };
+
   const { data: userData } = useSWR("/api/user/me", fetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
@@ -110,226 +141,148 @@ export default function AdminSideBar({ mobileOpen = false, onMobileClose }: { mo
 
   return (
     <>
-      {mobileOpen && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={onMobileClose} aria-hidden="true" />}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          onClick={onMobileClose}
+          aria-hidden="true"
+        />
+      )}
+
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 md:z-auto flex flex-col shrink-0 transition-transform duration-200 md:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"} ${collapsed ? "w-[72px]" : "w-[248px]"}`}
-      style={{
-        background: "linear-gradient(180deg, #0a0a0a 0%, #111111 100%)",
-        borderRight: "1px solid rgba(253, 192, 32, 0.12)",
-        fontFamily:
-          "var(--font-inter), var(--font-geist-sans), Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-        WebkitFontSmoothing: "antialiased",
-        MozOsxFontSmoothing: "grayscale",
-      }}
-    >
-      {/* ── Brand ───────────────────────────────── */}
-      <div
-        className="h-16 flex items-center justify-between px-4 shrink-0"
-        style={{ borderBottom: "1px solid rgba(253, 192, 32, 0.12)" }}
+        className={`fixed md:static inset-y-0 left-0 z-50 md:z-auto flex flex-col shrink-0 border-r border-(--border-color) bg-(--bg-primary) text-(--text-primary) transition-[width,transform] duration-200 md:translate-x-0 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        } ${collapsed ? "w-[72px]" : "w-[248px]"}`}
+        aria-label="Admin navigation"
       >
-        {!collapsed && (
-          <Link href="/admin" className="flex items-center gap-2.5 min-w-0" onClick={onMobileClose}>
-            <span
-              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-              style={{
-                background: "linear-gradient(135deg, #FDC020 0%, #a87e06 100%)",
-                color: "#0a0a0a",
-                fontSize: "14px",
-                fontWeight: 700,
-                letterSpacing: "-0.02em",
-              }}
-            >
-              Z
-            </span>
-            <span
-              className="truncate"
-              style={{
-                color: "#f5f5f5",
-                fontSize: "15px",
-                fontWeight: 600,
-                letterSpacing: "-0.01em",
-              }}
-            >
-              Zidwell
-            </span>
-          </Link>
-        )}
-        {collapsed && (
-          <span
-            className="w-7 h-7 rounded-lg flex items-center justify-center mx-auto"
-            style={{
-              background: "linear-gradient(135deg, #FDC020 0%, #a87e06 100%)",
-              color: "#0a0a0a",
-              fontSize: "14px",
-              fontWeight: 700,
-            }}
-          >
-            Z
-          </span>
-        )}
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label="Toggle sidebar"
-          className="p-1.5 rounded-md transition-colors shrink-0"
-          style={{ color: "rgba(245, 245, 245, 0.5)", fontSize: "14px" }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "rgba(253, 192, 32, 0.1)";
-            e.currentTarget.style.color = "#FDC020";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "transparent";
-            e.currentTarget.style.color = "rgba(245, 245, 245, 0.5)";
-          }}
+        <div
+          className={`h-16 flex items-center shrink-0 border-b border-(--border-color) ${
+            collapsed ? "justify-center px-2" : "justify-between px-4"
+          }`}
         >
-          {collapsed ? "»" : "«"}
-        </button>
-      </div>
-
-      {/* ── Navigation ──────────────────────────── */}
-      <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2 space-y-0.5">
-        {NAV_ITEMS.map((item) => {
-          const active = isActive(item.href);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={collapsed ? item.label : undefined}
-              aria-current={active ? "page" : undefined}
-              onClick={onMobileClose}
-              className={`group relative flex items-center gap-3 rounded-lg transition-all duration-150 ${
-                collapsed ? "justify-center px-3 py-2.5" : "px-3 py-2.5"
-              }`}
-              style={{
-                color: active ? "#0a0a0a" : "rgba(245, 245, 245, 0.7)",
-                background: active
-                  ? "linear-gradient(90deg, #FDC020 0%, #e6a800 100%)"
-                  : "transparent",
-                fontSize: "13.5px",
-                fontWeight: active ? 600 : 450,
-                letterSpacing: "-0.005em",
-                boxShadow: active
-                  ? "0 2px 8px rgba(253, 192, 32, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.1)"
-                  : "none",
-              }}
-              onMouseEnter={(e) => {
-                if (!active) {
-                  e.currentTarget.style.background =
-                    "rgba(255, 255, 255, 0.05)";
-                  e.currentTarget.style.color = "#f5f5f5";
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!active) {
-                  e.currentTarget.style.background = "transparent";
-                  e.currentTarget.style.color = "rgba(245, 245, 245, 0.7)";
-                }
-              }}
-            >
-              {/* Active indicator — left bar */}
-              {active && (
-                <span
-                  className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full"
-                  style={{
-                    background: "#0a0a0a",
-                    boxShadow: "0 0 8px rgba(10, 10, 10, 0.5)",
-                  }}
-                />
-              )}
-
-              {/* Icon */}
-              <Icon
-                size={18}
-                strokeWidth={active ? 2.25 : 2}
-                className={`shrink-0 transition-transform duration-150 ${
-                  active ? "scale-110" : "group-hover:scale-110"
-                }`}
-              />
-
-              {!collapsed && (
-                <span className="truncate">{item.label}</span>
-              )}
-
-              {/* Active dot on right (only when not collapsed) */}
-              {active && !collapsed && (
-                <span
-                  className="ml-auto w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{
-                    background: "#0a0a0a",
-                    boxShadow: "0 0 4px rgba(10, 10, 10, 0.5)",
-                  }}
-                />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-
-      {/* ── Footer — Admin Name ──────────────────── */}
-      <div
-        className="p-3 shrink-0"
-        style={{ borderTop: "1px solid rgba(253, 192, 32, 0.12)" }}
-      >
-        {!collapsed ? (
-          <div
-            className="flex items-center gap-2.5 px-2 py-2 rounded-lg"
-            style={{ background: "rgba(255, 255, 255, 0.03)" }}
+          <Link
+            href="/admin"
+            className="flex items-center gap-2.5 min-w-0"
+            onClick={onMobileClose}
+            title={collapsed ? "Zidwell Admin" : undefined}
           >
+            <Image
+              src="/logo.png"
+              alt="Zidwell"
+              width={32}
+              height={32}
+              className="h-8 w-8 object-contain shrink-0"
+              priority
+            />
+            {!collapsed && (
+              <span className="truncate text-base font-semibold tracking-tight">
+                Zidwell
+              </span>
+            )}
+          </Link>
+
+          {!collapsed && (
+            <button
+              onClick={toggleCollapsed}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="p-1.5 rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary) transition-colors"
+            >
+              <ChevronLeft size={18} />
+            </button>
+          )}
+        </div>
+
+        {collapsed && (
+          <button
+            onClick={toggleCollapsed}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="mx-auto mt-3 p-1.5 rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary) transition-colors"
+          >
+            <ChevronRight size={18} />
+          </button>
+        )}
+
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4">
+          {NAV_GROUPS.map((group, groupIndex) => (
             <div
-              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
-              style={{
-                background: "linear-gradient(135deg, #FDC020 0%, #a87e06 100%)",
-                color: "#0a0a0a",
-                fontSize: "12px",
-                fontWeight: 700,
-                letterSpacing: "-0.02em",
-              }}
-              title={String(adminName)}
+              key={group.label}
+              className={groupIndex === 0 ? undefined : "mt-5"}
+            >
+              {!collapsed ? (
+                <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-(--text-secondary)">
+                  {group.label}
+                </p>
+              ) : (
+                groupIndex > 0 && (
+                  <div className="mx-3 mb-3 border-t border-(--border-color)" />
+                )
+              )}
+
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const active = isActive(item.href);
+                  const Icon = item.icon;
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={active ? "page" : undefined}
+                      onClick={onMobileClose}
+                      className={`flex items-center rounded-md text-sm transition-colors ${
+                        collapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2.5"
+                      } ${
+                        active
+                          ? "bg-[--color-accent-yellow] font-semibold text-[--color-ink]"
+                          : "text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+                      }`}
+                    >
+                      <Icon size={18} strokeWidth={active ? 2.25 : 2} className="shrink-0" />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="shrink-0 border-t border-(--border-color) p-3">
+          {!collapsed ? (
+            <div className="flex items-center gap-2.5 rounded-md bg-(--bg-secondary) px-2 py-2">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[--color-accent-yellow] text-[--color-ink] text-xs font-semibold"
+                title={String(adminName)}
+              >
+                {adminInitials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div
+                  className="truncate text-sm font-medium"
+                  title={String(adminName)}
+                >
+                  {adminName}
+                </div>
+                <div
+                  className="truncate text-xs text-(--text-secondary)"
+                  title={formatRole(String(adminRole))}
+                >
+                  {formatRole(String(adminRole))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-[--color-accent-yellow] text-xs font-semibold text-[--color-ink]"
+              title={`${adminName} — ${formatRole(String(adminRole))}`}
             >
               {adminInitials}
             </div>
-            <div className="min-w-0 flex-1">
-              <div
-                className="truncate"
-                style={{
-                  color: "#f5f5f5",
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  letterSpacing: "-0.005em",
-                }}
-                title={String(adminName)}
-              >
-                {adminName}
-              </div>
-              <div
-                className="truncate capitalize"
-                style={{
-                  color: "rgba(245, 245, 245, 0.5)",
-                  fontSize: "10.5px",
-                  fontWeight: 400,
-                  letterSpacing: "0.02em",
-                }}
-                title={formatRole(String(adminRole))}
-              >
-                {formatRole(String(adminRole))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div
-            className="w-9 h-9 mx-auto rounded-full flex items-center justify-center cursor-pointer"
-            style={{
-              background: "linear-gradient(135deg, #FDC020 0%, #a87e06 100%)",
-              color: "#0a0a0a",
-              fontSize: "12px",
-              fontWeight: 700,
-            }}
-            title={`${adminName} — ${formatRole(String(adminRole))}`}
-          >
-            {adminInitials}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
       </aside>
     </>
   );
