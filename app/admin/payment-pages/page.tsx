@@ -14,6 +14,7 @@ import { Select } from "@/app/components/ui/select";
 import { Button } from "@/app/components/ui/button";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/app/lib/dashboard-utils";
+import OnlineStoreNav from "@/app/admin/_components/OnlineStoreNav";
 
 export default function PaymentPagesPage() {
   const [searchInput, setSearchInput] = useState("");
@@ -163,13 +164,20 @@ export default function PaymentPagesPage() {
     <AdminLayout>
       <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-xl sm:text-2xl font-semibold font-(--font-space-grotesk) text-(--text-primary)">
-            Payment Pages
-          </h2>
+          <div>
+            <h2 className="text-xl sm:text-2xl font-semibold font-(--font-space-grotesk) text-(--text-primary)">
+              Payment Pages
+            </h2>
+            <p className="mt-1 text-sm text-(--text-secondary)">
+              Payment pages created by stores on Zidwell.
+            </p>
+          </div>
           <Button variant="outline" onClick={() => mutate()}>
             🔄 Refresh
           </Button>
         </div>
+
+        <OnlineStoreNav active="payment-pages" />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
           <KPICard

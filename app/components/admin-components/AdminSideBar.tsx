@@ -50,7 +50,12 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/users", label: "Users", icon: Users },
       { href: "/admin/analytics/users", label: "Users Analytics", icon: ChartLine },
       { href: "/admin/subscribers", label: "Subscribers", icon: UserCheck },
-      { href: "/admin/online-stores", label: "Online Stores", icon: Store },
+    ],
+  },
+  {
+    label: "Online Store",
+    items: [
+      { href: "/admin/online-stores", label: "Stores", icon: Store },
       {
         href: "/admin/payment-pages",
         label: "Payment Pages",
