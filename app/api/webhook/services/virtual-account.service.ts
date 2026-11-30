@@ -228,35 +228,17 @@ export async function processVirtualAccountDeposit(
   if (creditError) {
     console.error("❌ Failed to credit wallet:", creditError);
 
-    // Fallback — also stamps balances
-    const { data: user } = await supabase
-      .from("users")
-      .select("wallet_balance")
-      .eq("id", userId)
-      .single();
+    // Do not fall back to a direct balance update. Mark the ledger row as
+    // failed and let the webhook roll back its claim so Nomba can retry.
+    await supabase
+      .from("transactions")
+      .update({
+        status: "failed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", newTx.id);
 
-    if (user) {
-      const before = Number(user.wallet_balance);
-      const after = before + netAmount;
-
-      await supabase
-        .from("users")
-        .update({
-          wallet_balance: after,
-          wallet_updated_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", userId);
-
-      await supabase
-        .from("transactions")
-        .update({
-          balance_before: before,
-          balance_after: after,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", newTx.id);
-    }
+    return { error: creditError.message || "Failed to credit wallet" };
   } else {
     // ✅ Insurance: fill balance_before/after if RPC left them NULL
     const { data: fresh } = await supabase

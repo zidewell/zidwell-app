@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
+import { toast } from "./toast";
 import { X, Download, Calendar, Loader2 } from "lucide-react";
 import { Button } from "@/app/components/ui/button";
 import { format } from "date-fns";
-import { useJournal } from "@/app/context/JournalContext";
 import { useUserContextData } from "@/app/context/userData";
 
 interface ExportStatementModalProps {
@@ -19,7 +19,6 @@ export function ExportStatementModal({
   onExport,
   journalType,
 }: ExportStatementModalProps) {
-  const { entries, categories, activeJournalType } = useJournal();
   const { userData } = useUserContextData();
   const [statementDateRange, setStatementDateRange] = useState<{
     from: string;
@@ -46,12 +45,12 @@ export function ExportStatementModal({
 
   const handleDownloadStatement = async () => {
     if (!statementDateRange.from || !statementDateRange.to) {
-      alert("Please select a date range for the statement");
+      toast.error("Please select a date range for the statement");
       return;
     }
 
     if (!userData?.id) {
-      alert("User data not found");
+      toast.error("User data not found. Please sign in again.");
       return;
     }
 
@@ -60,7 +59,7 @@ export function ExportStatementModal({
     const toDate = new Date(statementDateRange.to);
 
     if (fromDate > toDate) {
-      alert("From date cannot be later than To date");
+      toast.error("From date cannot be later than To date");
       return;
     }
 
@@ -73,11 +72,8 @@ export function ExportStatementModal({
       // Close modal
       onClose();
     } catch (error: any) {
-      console.error("Error downloading statement:", error);
-      alert(
-        `Error: ${
-          error.message || "Failed to download statement. Please try again."
-        }`,
+      toast.error(
+        error?.message || "Failed to download statement. Please try again.",
       );
     } finally {
       setDownloadingStatement(false);
@@ -105,9 +101,8 @@ export function ExportStatementModal({
 
           <div className="space-y-4">
             <p className="text-(--text-secondary) text-sm">
-              Select a date range to download your journal entries as a
-              professional PDF statement. The statement will include ALL journal
-              entries from the selected period.
+              Select a date range to download your journal entries as a CSV
+              statement. The file includes all entries from the selected period.
             </p>
 
             <div className="space-y-3">
@@ -262,7 +257,7 @@ export function ExportStatementModal({
                 ) : (
                   <>
                     <Download className="w-4 h-4 mr-2" />
-                    Download Statement as PDF
+                    Download Statement as CSV
                   </>
                 )}
               </Button>

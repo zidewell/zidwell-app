@@ -1,5 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useMemo, useState } from "react";
+import { toast } from "./toast";
+import Swal from "sweetalert2";
 import { Pencil, Trash2, X, Check, Star, Search, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/app/components/ui/button";
@@ -14,9 +16,17 @@ interface CategoryManagerProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const errorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message || fallback : fallback;
+
 export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
-  const { categories, updateCategory, deleteCategory, addCategory } =
-    useJournal();
+  const {
+    categories,
+    updateCategory,
+    deleteCategory,
+    addCategory,
+    toggleCategoryFavorite,
+  } = useJournal();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editIcon, setEditIcon] = useState("");
@@ -29,64 +39,39 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryIcon, setNewCategoryIcon] = useState("📦");
   const [newCategoryType, setNewCategoryType] = useState<EntryType>("expense");
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
-  const [favoriteOrder, setFavoriteOrder] = useState<Record<string, number>>(
-    {},
-  );
 
-  // Load favorite order from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem("category_favorite_order");
-    if (saved) {
-      setFavoriteOrder(JSON.parse(saved));
-    }
-  }, []);
+  // Sort categories: favourites first (by saved order), then by name.
+  // Filtering is memoised so typing in search does not re-sort every render.
+  const filteredCategories = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return [...categories]
+      .filter((cat) => {
+        if (filterType === "income")
+          return cat.type === "income" || cat.type === "both";
+        if (filterType === "expense")
+          return cat.type === "expense" || cat.type === "both";
+        return true;
+      })
+      .filter(
+        (cat) =>
+          !query ||
+          cat.name.toLowerCase().includes(query) ||
+          cat.icon.includes(query),
+      )
+      .sort((a, b) => {
+        if (a.isFavorite && !b.isFavorite) return -1;
+        if (!a.isFavorite && b.isFavorite) return 1;
+        if (a.isFavorite && b.isFavorite) {
+          return (a.favoriteOrder ?? 0) - (b.favoriteOrder ?? 0);
+        }
+        return a.name.localeCompare(b.name);
+      });
+  }, [categories, filterType, searchTerm]);
 
-  const saveFavoriteOrder = (order: Record<string, number>) => {
-    setFavoriteOrder(order);
-    localStorage.setItem("category_favorite_order", JSON.stringify(order));
-  };
-
-  const toggleFavorite = (cat: Category) => {
-    const newIsFavorite = !cat.isFavorite;
-    const updates: Partial<Category> = { isFavorite: newIsFavorite };
-
-    if (newIsFavorite) {
-      const maxOrder = Math.max(0, ...Object.values(favoriteOrder));
-      updates.favoriteOrder = maxOrder + 1;
-      saveFavoriteOrder({ ...favoriteOrder, [cat.id]: maxOrder + 1 });
-    } else {
-      const newOrder = { ...favoriteOrder };
-      delete newOrder[cat.id];
-      saveFavoriteOrder(newOrder);
-      updates.favoriteOrder = 0;
-    }
-
-    updateCategory(cat.id, updates);
-  };
-
-  // Sort categories: favorites first, then by name
-  const sortedCategories = [...categories].sort((a, b) => {
-    if (a.isFavorite && !b.isFavorite) return -1;
-    if (!a.isFavorite && b.isFavorite) return 1;
-    if (a.isFavorite && b.isFavorite) {
-      return (favoriteOrder[a.id] || 0) - (favoriteOrder[b.id] || 0);
-    }
-    return a.name.localeCompare(b.name);
-  });
-
-  const filteredCategories = sortedCategories
-    .filter((cat) => {
-      if (filterType === "all") return true;
-      if (filterType === "income")
-        return cat.type === "income" || cat.type === "both";
-      return cat.type === "expense" || cat.type === "both";
-    })
-    .filter(
-      (cat) =>
-        cat.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        cat.icon.includes(searchTerm),
-    );
+  const favorites = filteredCategories.filter((c) => c.isFavorite);
+  const regulars = filteredCategories.filter((c) => !c.isFavorite);
 
   const startEdit = (cat: Category) => {
     setEditingId(cat.id);
@@ -101,45 +86,130 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
     setEditIcon("");
   };
 
-  const saveEdit = () => {
-    if (!editingId || !editName.trim()) return;
+  const saveEdit = async () => {
+    if (!editingId || !editName.trim() || busyId) return;
 
-    updateCategory(editingId, {
-      name: editName.trim(),
-      icon: editIcon,
-      type: editType,
-    });
-    cancelEdit();
+    const name = editName.trim();
+    if (
+      categories.some(
+        (cat) =>
+          cat.id !== editingId && cat.name.toLowerCase() === name.toLowerCase(),
+      )
+    ) {
+      toast.error(`A category named "${name}" already exists`);
+      return;
+    }
+
+    setBusyId(editingId);
+    try {
+      await updateCategory(editingId, {
+        name,
+        icon: editIcon,
+        type: editType,
+      });
+      toast.success(`Category "${name}" updated`);
+      cancelEdit();
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not update category"));
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to delete this category?")) {
-      deleteCategory(id);
+  const handleDelete = async (cat: Category) => {
+    if (busyId) return;
+
+    // The confirmation is rendered on document.body. Leaving the Radix dialog
+    // open traps focus and disables pointer events outside it, which makes the
+    // confirmation impossible to click.
+    setBusyId(cat.id);
+    onOpenChange(false);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    let result: Awaited<ReturnType<typeof Swal.fire>>;
+    try {
+      result = await Swal.fire({
+        title: `Delete "${cat.name}"?`,
+        text: "This category will be removed from your list. This cannot be undone.",
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonColor: "var(--destructive)",
+        cancelButtonColor: "var(--text-secondary)",
+        confirmButtonText: "Yes, delete it",
+        cancelButtonText: "Cancel",
+        background: "var(--bg-primary)",
+        color: "var(--text-primary)",
+        customClass: { popup: "squircle-lg" },
+        returnFocus: false,
+      });
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not show confirmation"));
+      setBusyId(null);
+      return;
+    } finally {
+      onOpenChange(true);
+    }
+
+    if (!result.isConfirmed) {
+      setBusyId(null);
+      return;
+    }
+
+    try {
+      await deleteCategory(cat.id);
+      toast.success(`Category "${cat.name}" deleted`);
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not delete category"));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleFavorite = async (cat: Category) => {
+    if (busyId) return;
+    setBusyId(cat.id);
+    try {
+      const { isFavorite } = await toggleCategoryFavorite(cat);
+      toast.success(
+        isFavorite
+          ? `"${cat.name}" added to favourites`
+          : `"${cat.name}" removed from favourites`,
+      );
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not update favourites"));
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleAddCategory = async () => {
-    if (!newCategoryName.trim()) return;
+    if (!newCategoryName.trim() || isAddingCategory) return;
+
+    const name = newCategoryName.trim();
+    if (
+      categories.some((cat) => cat.name.toLowerCase() === name.toLowerCase())
+    ) {
+      toast.error(`A category named "${name}" already exists`);
+      return;
+    }
 
     setIsAddingCategory(true);
     try {
       await addCategory({
-        name: newCategoryName.trim(),
+        name,
         icon: newCategoryIcon,
         type: newCategoryType,
       });
+      toast.success(`Category "${name}" added`);
       setNewCategoryName("");
       setNewCategoryIcon("📦");
       setShowNewCategory(false);
     } catch (error) {
-      console.error("Failed to add category:", error);
+      toast.error(errorMessage(error, "Could not add category"));
     } finally {
       setIsAddingCategory(false);
     }
   };
-
-  const favorites = filteredCategories.filter((c) => c.isFavorite);
-  const regulars = filteredCategories.filter((c) => !c.isFavorite);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -158,6 +228,7 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
           <div className="flex-1 relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-(--text-secondary)" />
             <Input
+              aria-label="Search categories"
               placeholder="Search categories..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -175,12 +246,17 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
         </div>
 
         {/* Filter tabs */}
-        <div className="flex gap-2 p-1 rounded-xl bg-(--bg-secondary)">
+        <div
+          className="flex gap-2 p-1 rounded-xl bg-(--bg-secondary)"
+          role="group"
+          aria-label="Filter categories by type"
+        >
           {(["all", "income", "expense"] as const).map((type) => (
             <button
               key={type}
               type="button"
               onClick={() => setFilterType(type)}
+              aria-pressed={filterType === type}
               className={cn(
                 "flex-1 py-2 rounded-lg font-medium text-sm capitalize transition-all",
                 filterType === type ? "shadow-soft" : "",
@@ -201,77 +277,102 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
 
         {/* Categories list */}
         <div className="flex-1 overflow-y-auto space-y-4 mt-4 pr-1">
-          {/* Favorites Section */}
-          {favorites.length > 0 && (
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <Star className="w-4 h-4 text-(--color-accent-yellow)" />
-                <h3 className="text-sm font-semibold text-(--text-primary)">
-                  Favorites
-                </h3>
-              </div>
-              <div className="space-y-2">
-                {favorites.map((cat) => (
-                  <CategoryRow
-                    key={cat.id}
-                    category={cat}
-                    editingId={editingId}
-                    editName={editName}
-                    editIcon={editIcon}
-                    editType={editType}
-                    onEditChange={(field, value) => {
-                      if (field === "name") setEditName(value);
-                      if (field === "icon") setEditIcon(value);
-                      if (field === "type")
-                        setEditType(value as EntryType | "both");
-                    }}
-                    onStartEdit={startEdit}
-                    onCancelEdit={cancelEdit}
-                    onSaveEdit={saveEdit}
-                    onDelete={handleDelete}
-                    onToggleFavorite={toggleFavorite}
-                  />
-                ))}
-              </div>
+          {filteredCategories.length === 0 ? (
+            <div className="py-10 text-center">
+              <Search className="w-8 h-8 mx-auto mb-3 text-(--text-secondary) opacity-60" />
+              <p className="text-sm font-medium text-(--text-primary)">
+                No categories found
+              </p>
+              <p className="text-xs text-(--text-secondary) mt-1">
+                Try a different search or filter.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-4 border-(--border-color)"
+                onClick={() => {
+                  setSearchTerm("");
+                  setFilterType("all");
+                }}
+              >
+                Clear filters
+              </Button>
             </div>
-          )}
-
-          {/* Regular Categories Section */}
-          {regulars.length > 0 && (
-            <div>
+          ) : (
+            <>
               {favorites.length > 0 && (
-                <div className="flex items-center gap-2 mb-2 mt-4">
-                  <div className="h-px flex-1 bg-(--border-color)" />
-                  <h3 className="text-xs font-medium text-(--text-secondary)">
-                    All Categories
-                  </h3>
-                  <div className="h-px flex-1 bg-(--border-color)" />
+                <div>
+                  <div className="flex items-center gap-2 mb-2">
+                    <Star className="w-4 h-4 text-(--color-accent-yellow)" />
+                    <h3 className="text-sm font-semibold text-(--text-primary)">
+                      Favourites
+                    </h3>
+                  </div>
+                  <div className="space-y-2">
+                    {favorites.map((cat) => (
+                      <CategoryRow
+                        key={cat.id}
+                        category={cat}
+                        isBusy={busyId === cat.id}
+                        editingId={editingId}
+                        editName={editName}
+                        editIcon={editIcon}
+                        editType={editType}
+                        onEditChange={(field, value) => {
+                          if (field === "name") setEditName(value);
+                          if (field === "icon") setEditIcon(value);
+                          if (field === "type")
+                            setEditType(value as EntryType | "both");
+                        }}
+                        onStartEdit={startEdit}
+                        onCancelEdit={cancelEdit}
+                        onSaveEdit={saveEdit}
+                        onDelete={handleDelete}
+                        onToggleFavorite={handleToggleFavorite}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
-              <div className="space-y-2">
-                {regulars.map((cat) => (
-                  <CategoryRow
-                    key={cat.id}
-                    category={cat}
-                    editingId={editingId}
-                    editName={editName}
-                    editIcon={editIcon}
-                    editType={editType}
-                    onEditChange={(field, value) => {
-                      if (field === "name") setEditName(value);
-                      if (field === "icon") setEditIcon(value);
-                      if (field === "type")
-                        setEditType(value as EntryType | "both");
-                    }}
-                    onStartEdit={startEdit}
-                    onCancelEdit={cancelEdit}
-                    onSaveEdit={saveEdit}
-                    onDelete={handleDelete}
-                    onToggleFavorite={toggleFavorite}
-                  />
-                ))}
-              </div>
-            </div>
+
+              {regulars.length > 0 && (
+                <div>
+                  {favorites.length > 0 && (
+                    <div className="flex items-center gap-2 mb-2 mt-4">
+                      <div className="h-px flex-1 bg-(--border-color)" />
+                      <h3 className="text-xs font-medium text-(--text-secondary)">
+                        All Categories
+                      </h3>
+                      <div className="h-px flex-1 bg-(--border-color)" />
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    {regulars.map((cat) => (
+                      <CategoryRow
+                        key={cat.id}
+                        category={cat}
+                        isBusy={busyId === cat.id}
+                        editingId={editingId}
+                        editName={editName}
+                        editIcon={editIcon}
+                        editType={editType}
+                        onEditChange={(field, value) => {
+                          if (field === "name") setEditName(value);
+                          if (field === "icon") setEditIcon(value);
+                          if (field === "type")
+                            setEditType(value as EntryType | "both");
+                        }}
+                        onStartEdit={startEdit}
+                        onCancelEdit={cancelEdit}
+                        onSaveEdit={saveEdit}
+                        onDelete={handleDelete}
+                        onToggleFavorite={handleToggleFavorite}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </DialogContent>
@@ -293,9 +394,13 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
                 Category Name
               </label>
               <Input
+                autoFocus
                 placeholder="e.g., Freelance, Subscription"
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddCategory();
+                }}
                 className="border-(--border-color) bg-(--bg-primary) text-(--text-primary) focus:ring-(--color-accent-yellow) focus:border-(--color-accent-yellow)"
                 style={{ outline: "none", boxShadow: "none" }}
               />
@@ -313,10 +418,11 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
               <label className="text-sm font-medium block mb-1 text-(--text-secondary)">
                 Category Type
               </label>
-              <div className="flex gap-2">
+              <div className="flex gap-2" role="group" aria-label="Category type">
                 <button
                   type="button"
                   onClick={() => setNewCategoryType("income")}
+                  aria-pressed={newCategoryType === "income"}
                   className={cn(
                     "flex-1 py-2 rounded-lg font-medium text-sm transition-all",
                     newCategoryType === "income"
@@ -329,6 +435,7 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
                 <button
                   type="button"
                   onClick={() => setNewCategoryType("expense")}
+                  aria-pressed={newCategoryType === "expense"}
                   className={cn(
                     "flex-1 py-2 rounded-lg font-medium text-sm transition-all",
                     newCategoryType === "expense"
@@ -363,9 +470,24 @@ export function CategoryManager({ open, onOpenChange }: CategoryManagerProps) {
   );
 }
 
-// Category Row Component
+interface CategoryRowProps {
+  category: Category;
+  isBusy: boolean;
+  editingId: string | null;
+  editName: string;
+  editIcon: string;
+  editType: EntryType | "both";
+  onEditChange: (field: "name" | "icon" | "type", value: string) => void;
+  onStartEdit: (cat: Category) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
+  onDelete: (cat: Category) => void;
+  onToggleFavorite: (cat: Category) => void;
+}
+
 function CategoryRow({
   category,
+  isBusy,
   editingId,
   editName,
   editIcon,
@@ -376,8 +498,12 @@ function CategoryRow({
   onSaveEdit,
   onDelete,
   onToggleFavorite,
-}: any) {
+}: CategoryRowProps) {
   const isEditing = editingId === category.id;
+  const atBothBadge =
+    category.type === "income"
+      ? "rgba(0, 182, 79, 0.2)"
+      : "rgba(239, 68, 68, 0.2)";
 
   if (isEditing) {
     return (
@@ -387,12 +513,18 @@ function CategoryRow({
           onChange={(icon: string) => onEditChange("icon", icon)}
         />
         <Input
+          aria-label="Category name"
           value={editName}
           onChange={(e) => onEditChange("name", e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") onSaveEdit();
+            if (e.key === "Escape") onCancelEdit();
+          }}
           className="flex-1 h-9 border-(--border-color) bg-(--bg-primary) text-(--text-primary) focus:ring-(--color-accent-yellow) focus:border-(--color-accent-yellow)"
           style={{ outline: "none", boxShadow: "none" }}
         />
         <select
+          aria-label="Category type"
           value={editType}
           onChange={(e) => onEditChange("type", e.target.value)}
           className="h-9 px-2 rounded-md border text-sm bg-(--bg-primary) border-(--border-color) text-(--text-primary)"
@@ -405,6 +537,8 @@ function CategoryRow({
           size="icon"
           variant="ghost"
           onClick={onSaveEdit}
+          disabled={isBusy || !editName.trim()}
+          aria-label="Save category"
           className="h-8 w-8 text-(--color-lemon-green)"
         >
           <Check className="h-4 w-4" />
@@ -413,6 +547,8 @@ function CategoryRow({
           size="icon"
           variant="ghost"
           onClick={onCancelEdit}
+          disabled={isBusy}
+          aria-label="Cancel editing"
           className="h-8 w-8 text-(--text-secondary)"
         >
           <X className="h-4 w-4" />
@@ -424,8 +560,13 @@ function CategoryRow({
   return (
     <div className="flex items-center gap-3 p-3 rounded-xl bg-(--bg-primary) border border-(--border-color) shadow-soft squircle-lg">
       <button
+        type="button"
         onClick={() => onToggleFavorite(category)}
-        className="hover:scale-110 transition-transform"
+        disabled={isBusy}
+        aria-label={
+          category.isFavorite ? "Remove from favourites" : "Add to favourites"
+        }
+        className="hover:scale-110 transition-transform disabled:opacity-50"
       >
         <Star
           className={cn(
@@ -445,10 +586,7 @@ function CategoryRow({
       <span
         className="text-xs px-2 py-0.5 rounded-full capitalize"
         style={{
-          backgroundColor:
-            category.type === "income"
-              ? "rgba(0, 182, 79, 0.2)"
-              : "rgba(239, 68, 68, 0.2)",
+          backgroundColor: atBothBadge,
           color:
             category.type === "income"
               ? "var(--color-lemon-green)"
@@ -461,6 +599,8 @@ function CategoryRow({
         size="icon"
         variant="ghost"
         onClick={() => onStartEdit(category)}
+        disabled={isBusy}
+        aria-label={`Edit ${category.name}`}
         className="h-8 w-8 text-(--text-secondary)"
       >
         <Pencil className="h-4 w-4" />
@@ -469,8 +609,10 @@ function CategoryRow({
         <Button
           size="icon"
           variant="ghost"
-          onClick={() => onDelete(category.id)}
-          className="h-8 w-8 text-(--text-secondary)"
+          onClick={() => onDelete(category)}
+          disabled={isBusy}
+          aria-label={`Delete ${category.name}`}
+          className="h-8 w-8 text-(--text-secondary) hover:text-destructive"
         >
           <Trash2 className="h-4 w-4" />
         </Button>

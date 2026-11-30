@@ -16,7 +16,13 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     journalStore.error,
     journalStore.updateTrigger,
     journalStore.unifiedEntries,
+    journalStore.walletTransactions,
+    journalStore.balanceLoading,
     journalStore.walletBalance,
+    journalStore.getDaysSummary,
+    journalStore.getDateRangeSummary,
+    journalStore.getEntriesForPeriod,
+    journalStore.getFilteredEntries,
     journalStore.getAllTimeSummary,
     journalStore.getTodaySummary,
     journalStore.getWeekSummary,
@@ -30,6 +36,8 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     journalStore.addCategory,
     journalStore.updateCategory,
     journalStore.deleteCategory,
+    journalStore.toggleCategoryFavorite,
+    journalStore.updateWalletEntry,
     journalStore.refetch
   ]);
   

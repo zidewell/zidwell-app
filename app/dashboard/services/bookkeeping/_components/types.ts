@@ -10,7 +10,9 @@ export interface Category {
   type: EntryType | 'both';
   isCustom: boolean;
   isFavorite?: boolean; 
-  favoriteOrder?: number; 
+  favoriteOrder?: number;
+  /** Real database id when a default category has a user-specific saved copy. */
+  serverId?: string;
 }
 
 export interface JournalEntry {

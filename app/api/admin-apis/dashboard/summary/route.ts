@@ -647,12 +647,10 @@ async function getCachedSummaryData(rangeParam: string): Promise<any> {
 
   // ─── App Revenue = Nomba Balance − Total User Wallets ───
   // Nomba holds ALL money Zidwell processes. User wallets represent what
-  // is owed back to users. The difference is what Zidwell owns (revenue
-  // accumulated, fees collected, pending payouts, etc.).
-  const appRevenue = Math.max(
-    0,
-    Number(nombaBalance) - Number(mainWalletBalance)
-  );
+  // is owed back to users. The difference can be negative when wallets
+  // exceed the provider balance, so keep the signed value for transparency.
+  const appRevenue =
+    (Number(nombaBalance) || 0) - (Number(mainWalletBalance) || 0);
 
   // ─── Previous period (for growth) ───────────
   let prevTotalContracts = 0;
@@ -708,7 +706,7 @@ async function getCachedSummaryData(rangeParam: string): Promise<any> {
     // Nomba balance (provider account balance)
     nombaBalance,
 
-    // App Revenue = Nomba Balance − Total Wallet Balance
+    // App Revenue = signed (Nomba Balance − Total Wallet Balance)
     totalAppRevenue: appRevenue,
     appRevenue, // alias for dashboard KPI
 

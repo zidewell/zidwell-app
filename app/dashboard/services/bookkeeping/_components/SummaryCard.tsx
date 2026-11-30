@@ -3,6 +3,11 @@
 import { cn } from "@/lib/utils";
 import { LucideIcon } from "lucide-react";
 
+const amountFormatter = new Intl.NumberFormat("en-NG", {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
 interface SummaryCardProps {
   title: string;
   amount: number;
@@ -20,12 +25,7 @@ export function SummaryCard({
   currency = "₦",
   className,
 }: SummaryCardProps) {
-  const formatAmount = (value: number) => {
-    return new Intl.NumberFormat("en-NG", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(Math.abs(value));
-  };
+  const formatAmount = (value: number) => amountFormatter.format(Math.abs(value));
 
   const getVariantStyles = () => {
     switch (variant) {

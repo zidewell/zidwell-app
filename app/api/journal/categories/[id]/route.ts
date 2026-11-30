@@ -49,6 +49,8 @@ export async function GET(
       icon: category.icon,
       type: category.type,
       isCustom: category.is_custom,
+      isFavorite: category.is_favorite ?? false,
+      favoriteOrder: category.favorite_order ?? 0,
       user_id: category.user_id
     };
 
@@ -131,7 +133,9 @@ export async function PUT(
           .update({
             name: updates.name,
             icon: updates.icon,
-            type: updates.type
+            type: updates.type,
+            is_favorite: updates.isFavorite ?? false,
+            favorite_order: updates.favoriteOrder ?? 0
           })
           .eq('id', userCopy.id)
           .select()
@@ -153,6 +157,8 @@ export async function PUT(
           icon: updatedData.icon,
           type: updatedData.type,
           isCustom: updatedData.is_custom,
+          isFavorite: updatedData.is_favorite ?? false,
+          favoriteOrder: updatedData.favorite_order ?? 0,
           user_id: updatedData.user_id
         };
 
@@ -167,6 +173,8 @@ export async function PUT(
         id: crypto.randomUUID(),
         user_id: userId,
         is_custom: true,
+        is_favorite: updates.isFavorite ?? false,
+        favorite_order: updates.favoriteOrder ?? 0,
         created_at: new Date().toISOString()
       };
 
@@ -192,6 +200,8 @@ export async function PUT(
         icon: newData.icon,
         type: newData.type,
         isCustom: newData.is_custom,
+        isFavorite: newData.is_favorite ?? false,
+        favoriteOrder: newData.favorite_order ?? 0,
         user_id: newData.user_id
       };
 
@@ -220,7 +230,9 @@ export async function PUT(
     const updateData = {
       name: updates.name,
       icon: updates.icon,
-      type: updates.type
+      type: updates.type,
+      is_favorite: updates.isFavorite ?? existingCategory.is_favorite ?? false,
+      favorite_order: updates.favoriteOrder ?? existingCategory.favorite_order ?? 0
     };
 
     const { data, error } = await supabase
@@ -247,6 +259,8 @@ export async function PUT(
       icon: data.icon,
       type: data.type,
       isCustom: data.is_custom,
+      isFavorite: data.is_favorite ?? false,
+      favoriteOrder: data.favorite_order ?? 0,
       user_id: data.user_id
     };
 
