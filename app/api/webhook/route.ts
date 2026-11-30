@@ -5,6 +5,7 @@ import { verifyNombaSignature } from "./helpers/signature-verification";
 import { processVirtualAccountDeposit } from "./services/virtual-account.service";
 import { handleInvoicePayment } from "./services/invoice-payment.service";
 import { handlePayoutWebhook } from "./services/payout.service";
+import { notifyCriticalIssue } from "@/lib/bookkeeping-alerts";
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -241,7 +242,43 @@ export async function POST(req: NextRequest) {
           `[webhook] ⚠️ Payout webhook has no matching transaction: ` +
             `merchantTxRef=${merchantTxRef} nombaTxId=${nombaTransactionId}`,
         );
+        await notifyCriticalIssue({
+          providerTxId: nombaTransactionId,
+          userEmail: customer?.email || null,
+          amount: Number(tx?.transactionAmount ?? tx?.amount ?? 0) || null,
+          reason: "payout_webhook_unmatched",
+          details: {
+            event: rawEventType,
+            merchantTxRef: merchantTxRef || null,
+            responseCode: tx?.responseCode || null,
+            responseMessage: tx?.responseMessage || null,
+          },
+        });
       }
+      handled = true;
+    }
+    // ---------- REFUND / REVERSAL ----------
+    // Checked before generic "payment" events so refunds are never swallowed.
+    else if (
+      normalizedEvent.includes("refund") ||
+      normalizedEvent.includes("cancel") ||
+      String(tx?.status || "").toUpperCase() === "REFUND"
+    ) {
+      console.warn(
+        `[webhook] ⚠️ Nomba refund/reversal received: ${nombaTransactionId}`,
+      );
+
+      await notifyCriticalIssue({
+        providerTxId: nombaTransactionId,
+        userEmail: customer?.email || null,
+        amount: Number(tx?.transactionAmount ?? tx?.amount ?? 0) || null,
+        reason: "provider_refund_or_cancel",
+        details: {
+          event: rawEventType,
+          status: tx?.status || null,
+          responseCode: tx?.responseCode || null,
+        },
+      });
       handled = true;
     }
     // ---------- INVOICE / GENERIC PAYMENT ----------
@@ -322,10 +359,17 @@ export async function POST(req: NextRequest) {
       }
     } else if (claimed && dispatchStarted) {
       // Keep the claim. A retry could double-credit if the handler committed
-      // its wallet write before throwing. Operations can reconcile manually.
+      // its wallet write before throwing. Alert operations to reconcile.
       console.error(
         `[webhook] ⚠️ Claim kept after handler error for ${nombaTransactionId}`,
       );
+      await notifyCriticalIssue({
+        providerTxId: nombaTransactionId,
+        reason: "webhook_handler_failed",
+        details: {
+          error: err?.message || "Unknown handler error",
+        },
+      });
     }
 
     return NextResponse.json(

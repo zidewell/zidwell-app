@@ -41,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/subscribers",         label: "Subscribers",        icon: UserCheck },
   { href: "/admin/wallets",             label: "Wallets",            icon: Wallet },
   { href: "/admin/transactions",        label: "Transactions",       icon: ArrowLeftRight },
+  { href: "/admin/bookkeeping",         label: "Bookkeeping",        icon: RefreshCw },
   { href: "/admin/provider",               label: "Nomba Transactions", icon: Landmark },   // ← new
   { href: "/admin/contracts",           label: "Contracts",          icon: FileSignature },
   { href: "/admin/invoices",            label: "Invoices",           icon: FileText },
