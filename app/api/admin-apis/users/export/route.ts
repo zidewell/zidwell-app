@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { createAuditLog, getClientInfo } from "@/lib/audit-log";
+import { isRecentlyActive } from "@/lib/user-activity";
 
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL!,
@@ -13,12 +14,14 @@ interface SelectedFields {
   email: boolean;
   fullName: boolean;
   phone: boolean;
+  accountNumber: boolean;
   status: boolean;
   balance: boolean;
   emailVerified: boolean;
   kycStatus: boolean;
   registrationDate: boolean;
   lastLogin: boolean;
+  lastLogout: boolean;
   role: boolean;
   referralCode: boolean;
   referredBy: boolean;
@@ -29,12 +32,14 @@ const defaultSelectedFields: SelectedFields = {
   email: true,
   fullName: true,
   phone: true,
+  accountNumber: true,
   status: true,
   balance: true,
   emailVerified: true,
   kycStatus: true,
   registrationDate: true,
   lastLogin: true,
+  lastLogout: true,
   role: false,
   referralCode: false,
   referredBy: false,
@@ -80,8 +85,16 @@ export async function GET(req: NextRequest) {
       .select("*")
       .order("created_at", { ascending: false });
 
-    const activeCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const activeCutoffDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const activeCutoffMs = activeCutoffDate.getTime();
     const exportType = categoryParam || typeParam;
+
+    const verifiedWithAccount = (q: typeof query) =>
+      q
+        .eq("email_verified", true)
+        .in("bvn_verification", ["verified", "approved"])
+        .not("bank_account_number", "is", null)
+        .neq("bank_account_number", "");
 
     if (categoryParam) {
       if (categoryParam === "active_users") {
@@ -89,23 +102,13 @@ export async function GET(req: NextRequest) {
       } else if (categoryParam === "unverified" || categoryParam === "unverified_users") {
         query = query.eq("email_verified", false);
       } else if (categoryParam === "verified" || categoryParam === "verified_users") {
-        query = query
-          .eq("email_verified", true)
-          .in("bvn_verification", ["verified", "approved"]);
+        query = verifiedWithAccount(query);
       } else if (categoryParam === "pending_kyc" || categoryParam === "pending_kyc_users") {
         query = query.is("bank_account_number", null);
       } else if (categoryParam === "verified_active" || categoryParam === "verified_active_users") {
-        query = query
-          .eq("email_verified", true)
-          .in("bvn_verification", ["verified", "approved"])
-          .eq("is_blocked", false)
-          .gte("last_login", activeCutoff);
+        query = verifiedWithAccount(query).eq("is_blocked", false);
       } else if (categoryParam === "verified_inactive" || categoryParam === "verified_inactive_users") {
-        query = query
-          .eq("email_verified", true)
-          .in("bvn_verification", ["verified", "approved"])
-          .eq("is_blocked", false)
-          .or(`last_login.lt.${activeCutoff},last_login.is.null`);
+        query = verifiedWithAccount(query).eq("is_blocked", false);
       }
     } else if (typeParam === "active") {
       query = query.in("bvn_verification", ["verified", "approved"]);
@@ -153,7 +156,9 @@ export async function GET(req: NextRequest) {
     }
 
     if (balance && balance !== "all") {
-      if (balance === "high") {
+      if (balance === "with_balance" || balance === "with") {
+        query = query.gt("wallet_balance", 0);
+      } else if (balance === "high") {
         query = query.gte("wallet_balance", highThreshold);
       } else if (balance === "low") {
         query = query.lte("wallet_balance", lowThreshold).gte("wallet_balance", 0);
@@ -164,27 +169,45 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const { data: users, error } = await query;
+    const { data: userRows, error } = await query;
 
     if (error) {
       console.error("Error fetching users:", error);
       return NextResponse.json({ error: "Failed to fetch users" }, { status: 500 });
     }
 
-    if (!users || users.length === 0) {
+    let exportedUsers: any[] = userRows ?? [];
+
+    if (categoryParam === "verified_active" || categoryParam === "verified_active_users") {
+      exportedUsers = exportedUsers.filter((user) =>
+        isRecentlyActive(user, activeCutoffMs)
+      );
+    } else if (
+      categoryParam === "verified_inactive" ||
+      categoryParam === "verified_inactive_users"
+    ) {
+      exportedUsers = exportedUsers.filter(
+        (user) => !isRecentlyActive(user, activeCutoffMs)
+      );
+    }
+
+    if (exportedUsers.length === 0) {
       return NextResponse.json(
         { error: "No users found matching the criteria" },
         { status: 404 }
       );
     }
 
-    const formattedData = users.map((user: any) => {
+    const formattedData = exportedUsers.map((user: any) => {
       const formatted: any = {};
       
       if (selectedFields.id) formatted["User ID"] = user.id;
       if (selectedFields.email) formatted["Email"] = user.email || "";
       if (selectedFields.fullName) formatted["Full Name"] = user.full_name || "";
       if (selectedFields.phone) formatted["Phone"] = user.phone || "";
+      if (selectedFields.accountNumber) {
+        formatted["Account Number"] = user.bank_account_number || "";
+      }
       if (selectedFields.status) {
         formatted["Status"] = user.is_blocked ? "Blocked" : "Active";
       }
@@ -206,8 +229,11 @@ export async function GET(req: NextRequest) {
       if (selectedFields.registrationDate) {
         formatted["Registration Date"] = user.created_at ? new Date(user.created_at).toLocaleDateString() : "";
       }
-      if (selectedFields.lastLogin && (categoryParam || typeParam === "active")) {
+      if (selectedFields.lastLogin) {
         formatted["Last Login"] = user.last_login ? new Date(user.last_login).toLocaleString() : "Never";
+      }
+      if (selectedFields.lastLogout) {
+        formatted["Last Logout"] = user.last_logout ? new Date(user.last_logout).toLocaleString() : "Never";
       }
       if (selectedFields.role && (categoryParam || typeParam === "active")) {
         formatted["Role"] = user.admin_role || "user";
@@ -239,7 +265,10 @@ export async function GET(req: NextRequest) {
     const csv = csvRows.join('\n');
 
     const safeExportType = exportType.replace(/[^a-z0-9_-]/gi, "_");
-    const filename = `${safeExportType}_users_${new Date().toISOString().split('T')[0]}.csv`;
+    const safeBalance = balance && balance !== "all"
+      ? `_${balance.replace(/[^a-z0-9_-]/gi, "_")}`
+      : "";
+    const filename = `${safeExportType}${safeBalance}_users_${new Date().toISOString().split('T')[0]}.csv`;
 
     await createAuditLog({
       userId: adminUser?.id,
@@ -250,6 +279,7 @@ export async function GET(req: NextRequest) {
       metadata: {
         type: exportType,
         category: categoryParam,
+        balance: balance && balance !== "all" ? balance : null,
         count: formattedData.length,
         selectedFields: Object.keys(selectedFields).filter(k => selectedFields[k as keyof SelectedFields]),
       },

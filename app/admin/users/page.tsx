@@ -495,6 +495,7 @@ export default function UsersPage() {
   const [category, setCategory] = useState<UserCategory>("all");
   const [roleFilter, setRoleFilter] = useState("");
   const [exportCategory, setExportCategory] = useState("active_users");
+  const [exportBalance, setExportBalance] = useState("");
   const [exporting, setExporting] = useState(false);
   const [editUser, setEditUser] = useState<any>(null);
   const [showAddUser, setShowAddUser] = useState(false);
@@ -634,7 +635,16 @@ export default function UsersPage() {
   const handleDownloadUsers = async () => {
     setExporting(true);
     try {
-      const params = new URLSearchParams({ category: exportCategory });
+      const isCombinedActiveWithBalance = exportCategory === "active_with_balance";
+      const effectiveCategory = isCombinedActiveWithBalance
+        ? "active_users"
+        : exportCategory;
+      const effectiveBalance = isCombinedActiveWithBalance
+        ? "with_balance"
+        : exportBalance;
+
+      const params = new URLSearchParams({ category: effectiveCategory });
+      if (effectiveBalance) params.set("balance", effectiveBalance);
       if (appliedSearch) params.set("search", appliedSearch);
       if (roleFilter) params.set("role", roleFilter);
 
@@ -655,7 +665,9 @@ export default function UsersPage() {
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") || "";
       const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
-      const filename = filenameMatch?.[1] || `${exportCategory}_users.csv`;
+      const filename =
+        filenameMatch?.[1] ||
+        `${exportCategory}${effectiveBalance ? `_${effectiveBalance}` : ""}_users.csv`;
       const downloadUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = downloadUrl;
@@ -1462,11 +1474,30 @@ export default function UsersPage() {
                 >
                   <option value="all_users">All users</option>
                   <option value="active_users">Active users (not blocked)</option>
+                  <option value="active_with_balance">Active users with balance</option>
                   <option value="unverified">Unverified users</option>
-                  <option value="verified">Verified users</option>
+                  <option value="verified">Verified users (with account number)</option>
                   <option value="pending_kyc">Pending KYC</option>
-                  <option value="verified_active">Verified active users</option>
-                  <option value="verified_inactive">Verified inactive users</option>
+                  <option value="verified_active">
+                    Verified active users (recent activity)
+                  </option>
+                  <option value="verified_inactive">
+                    Verified inactive users (no recent activity)
+                  </option>
+                </select>
+                <select
+                  aria-label="User balance filter"
+                  value={exportBalance}
+                  onChange={(event) => setExportBalance(event.target.value)}
+                  disabled={exportCategory === "active_with_balance"}
+                  className="h-9 rounded-md border border-(--border-color) bg-(--bg-primary) px-3 text-sm text-(--text-primary) disabled:opacity-50"
+                >
+                  <option value="">All balances</option>
+                  <option value="with_balance">With balance (&gt; ₦0)</option>
+                  <option value="low">Low balance (≤ ₦1,000)</option>
+                  <option value="high">High balance (≥ ₦100,000)</option>
+                  <option value="zero">Zero balance</option>
+                  <option value="negative">Negative balance</option>
                 </select>
                 <Button
                   variant="outline"
