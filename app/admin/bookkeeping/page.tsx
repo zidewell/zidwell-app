@@ -33,6 +33,9 @@ export default function AdminBookkeepingPage() {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [reportPeriod, setReportPeriod] = useState("daily");
+  const [reportType, setReportType] = useState("all");
+  const [downloading, setDownloading] = useState(false);
 
   const exceptions: ExceptionRow[] = data?.exceptions ?? [];
   const recipients: Recipient[] = data?.recipients ?? [];
@@ -67,18 +70,57 @@ export default function AdminBookkeepingPage() {
     return `₦${Number(value).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
   }
 
+  async function downloadReport() {
+    setDownloading(true);
+    setMessage("");
+    try {
+      const params = new URLSearchParams({
+        period: reportPeriod,
+        type: reportType,
+      });
+      const response = await fetch(
+        `/api/admin-apis/bookkeeping/export?${params.toString()}`,
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload?.error || "Failed to download report");
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+      const filename =
+        filenameMatch?.[1] || `bookkeeping-${reportPeriod}-${reportType}.csv`;
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+
+      const count = response.headers.get("X-Report-Count") ?? "0";
+      setMessage(`Downloaded ${count} bookkeeping record(s).`);
+    } catch (error: any) {
+      setMessage(error?.message || "Failed to download report");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <AdminLayout>
       <div className="space-y-8 p-6 text-(--text-primary)">
       <div>
         <h1 className="text-2xl font-semibold">Bookkeeping Alerts</h1>
-        <p className="mt-1 text-sm text-neutral-400">
+        <p className="mt-1 text-sm text-(--text-secondary)">
           Critical Nomba issues are saved here and emailed once to every selected admin.
         </p>
       </div>
 
       {message && (
-        <div className="rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-200">
+        <div className="rounded-lg border border-[--color-accent-yellow]/40 bg-[--color-accent-yellow]/10 px-4 py-3 text-sm text-[--color-ink]">
           {message}
         </div>
       )}
@@ -89,11 +131,60 @@ export default function AdminBookkeepingPage() {
         <StatCard label="Alert recipients" value={stats.recipients} />
       </div>
 
-      <section className="rounded-xl border border-yellow-500/20 bg-neutral-900 p-5">
+      <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5">
+        <div>
+          <h2 className="text-lg font-semibold">Download bookkeeping report</h2>
+          <p className="mt-1 text-sm text-(--text-secondary)">
+            Export admin transactions, critical errors, or both for today, the last 7 days, or this month.
+          </p>
+        </div>
+
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-xs font-semibold uppercase tracking-widest text-(--text-secondary)">
+              Period
+            </span>
+            <select
+              value={reportPeriod}
+              onChange={(event) => setReportPeriod(event.target.value)}
+              className="h-9 rounded-md border border-(--border-color) bg-(--bg-primary) px-3 text-sm text-(--text-primary)"
+            >
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly (last 7 days)</option>
+              <option value="monthly">Monthly (this month)</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-xs font-semibold uppercase tracking-widest text-(--text-secondary)">
+              Records
+            </span>
+            <select
+              value={reportType}
+              onChange={(event) => setReportType(event.target.value)}
+              className="h-9 rounded-md border border-(--border-color) bg-(--bg-primary) px-3 text-sm text-(--text-primary)"
+            >
+              <option value="all">Transactions and errors</option>
+              <option value="transactions">Transactions only</option>
+              <option value="errors">Errors only</option>
+            </select>
+          </label>
+
+          <Button
+            variant="zidwell-primary"
+            disabled={downloading}
+            onClick={downloadReport}
+          >
+            {downloading ? "Preparing CSV..." : "Download CSV"}
+          </Button>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Alert recipients</h2>
-            <p className="text-sm text-neutral-400">
+            <p className="text-sm text-(--text-secondary)">
               Add as many admin emails as you want. Only critical issues trigger a send.
             </p>
           </div>
@@ -134,20 +225,20 @@ export default function AdminBookkeepingPage() {
 
         <div className="mt-5 flex flex-wrap gap-2">
           {recipients.length === 0 && (
-            <p className="text-sm text-neutral-500">No alert emails added yet.</p>
+            <p className="text-sm text-(--text-secondary)">No alert emails added yet.</p>
           )}
           {recipients.map((recipient) => (
             <span
               key={recipient.id}
-              className="inline-flex items-center gap-2 rounded-full border border-neutral-700 bg-neutral-800 px-3 py-1 text-sm"
+              className="inline-flex items-center gap-2 rounded-full border border-(--border-color) bg-(--bg-primary) px-3 py-1 text-sm"
             >
-              <span className={recipient.is_active ? "text-neutral-100" : "text-neutral-500"}>
+              <span className={recipient.is_active ? "text-(--text-primary)" : "text-(--text-secondary)"}>
                 {recipient.email}
               </span>
               <button
                 type="button"
                 aria-label={`Remove ${recipient.email}`}
-                className="text-neutral-400 hover:text-red-400 disabled:opacity-50"
+                className="text-(--text-secondary) hover:text-destructive disabled:opacity-50"
                 disabled={busy}
                 onClick={() =>
                   runAction(
@@ -163,11 +254,11 @@ export default function AdminBookkeepingPage() {
         </div>
       </section>
 
-      <section className="rounded-xl border border-neutral-800 bg-neutral-900 p-5">
+      <section className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5">
         <h2 className="text-lg font-semibold">Critical issues</h2>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="text-xs uppercase tracking-wide text-neutral-500">
+            <thead className="text-xs uppercase tracking-wide text-(--text-secondary)">
               <tr>
                 <th className="py-3 pr-4">Date</th>
                 <th className="py-3 pr-4">Issue</th>
@@ -178,22 +269,22 @@ export default function AdminBookkeepingPage() {
                 <th className="py-3" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-800">
+            <tbody className="divide-y divide-(--border-color)">
               {exceptions.map((row) => (
                 <tr key={row.id}>
-                  <td className="py-3 pr-4 text-neutral-400">
+                  <td className="py-3 pr-4 text-(--text-secondary)">
                     {row.created_at ? new Date(row.created_at).toLocaleString() : "—"}
                   </td>
                   <td className="py-3 pr-4">{row.reason.replace(/_/g, " ")}</td>
-                  <td className="py-3 pr-4 text-neutral-400">{row.user_email || "—"}</td>
+                  <td className="py-3 pr-4 text-(--text-secondary)">{row.user_email || "—"}</td>
                   <td className="py-3 pr-4">{formatAmount(row.amount)}</td>
-                  <td className="py-3 pr-4 text-neutral-400">{row.provider_tx_id || "—"}</td>
+                  <td className="py-3 pr-4 text-(--text-secondary)">{row.provider_tx_id || "—"}</td>
                   <td className="py-3 pr-4">
                     <span
                       className={`rounded-full px-2 py-1 text-xs ${
                         row.status === "open"
-                          ? "bg-red-500/15 text-red-300"
-                          : "bg-green-500/15 text-green-300"
+                          ? "bg-destructive/15 text-destructive"
+                          : "bg-[--color-lemon-green]/15 text-[--color-lemon-green]"
                       }`}
                     >
                       {row.status}
@@ -217,7 +308,7 @@ export default function AdminBookkeepingPage() {
               ))}
               {!isLoading && exceptions.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-neutral-500">
+                  <td colSpan={7} className="py-8 text-center text-(--text-secondary)">
                     No critical issues yet.
                   </td>
                 </tr>
@@ -233,9 +324,9 @@ export default function AdminBookkeepingPage() {
 
 function StatCard({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl border border-neutral-800 bg-neutral-900 p-5">
-      <p className="text-sm text-neutral-400">{label}</p>
-      <p className="mt-2 text-3xl font-semibold text-yellow-300">{value}</p>
+    <div className="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5">
+      <p className="text-sm text-(--text-secondary)">{label}</p>
+      <p className="mt-2 text-3xl font-semibold text-[--color-accent-yellow]">{value}</p>
     </div>
   );
 }
