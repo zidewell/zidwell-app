@@ -3,6 +3,7 @@
 
 import React, { useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import useSWR from "swr";
 import Swal from "sweetalert2";
 import fetcher from "@/app/lib/fetcher";
@@ -63,6 +64,20 @@ export default function AdminHeader({ onMenuClick }: { onMenuClick?: () => void 
   const roleLabel =
     me?.role_display ??
     (me?.admin_role ? ROLE_LABELS[me.admin_role] ?? me.admin_role : "Admin");
+
+  const handleBack = () => {
+    if (pathname === "/admin") {
+      router.push("/dashboard");
+      return;
+    }
+
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+      return;
+    }
+
+    router.push("/admin");
+  };
 
   const handleLogout = async () => {
     if (logoutInProgress.current || isLoggingOut) return;
@@ -132,13 +147,25 @@ export default function AdminHeader({ onMenuClick }: { onMenuClick?: () => void 
 
   return (
     <header className="h-16 shrink-0 flex items-center justify-between px-4 sm:px-6 border-b border-(--border-color) bg-(--bg-primary) gap-3">
-      <div className="flex flex-col min-w-0">
-        <span className="text-xs font-semibold uppercase tracking-widest text-(--text-secondary)">
-          Admin
-        </span>
-        <h1 className="text-base sm:text-lg font-semibold font-(--font-space-grotesk) text-(--text-primary) leading-tight truncate">
-          {title}
-        </h1>
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          onClick={handleBack}
+          aria-label="Go back"
+          title="Go back"
+          className="squircle-sm flex h-9 w-9 shrink-0 items-center justify-center border border-(--border-color) text-(--text-secondary) transition-colors hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+        >
+          <ArrowLeft size={18} />
+        </button>
+
+        <div className="flex flex-col min-w-0">
+          <span className="text-xs font-semibold uppercase tracking-widest text-(--text-secondary)">
+            Admin
+          </span>
+          <h1 className="text-base sm:text-lg font-semibold font-(--font-space-grotesk) text-(--text-primary) leading-tight truncate">
+            {title}
+          </h1>
+        </div>
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">

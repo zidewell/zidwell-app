@@ -10,6 +10,7 @@ import Loader from "@/app/components/Loader";
 import { Button } from "@/app/components/ui/button";
 import fetcher from "@/app/lib/fetcher";
 import { formatCurrency, formatNumber } from "@/app/lib/dashboard-utils";
+import { htmlToPlainText } from "@/lib/html-text";
 
 export default function StoreDetailPage() {
   const params = useParams();
@@ -177,7 +178,7 @@ export default function StoreDetailPage() {
               Description
             </p>
             <p className="text-sm text-(--text-primary) whitespace-pre-wrap leading-relaxed">
-              {store.description || "No description"}
+              {htmlToPlainText(store.description)}
             </p>
           </div>
         </div>
