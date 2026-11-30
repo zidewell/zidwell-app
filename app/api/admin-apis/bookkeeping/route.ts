@@ -34,20 +34,20 @@ export async function GET(req: NextRequest) {
   const [exceptionsResult, recipientsResult, openCount, pendingCount] =
     await Promise.all([
       supabase
-        .from("bookkeeping_exceptions")
+        .from("admin_bookkeeping_exceptions")
         .select("*")
         .order("created_at", { ascending: false })
         .limit(100),
       supabase
-        .from("bookkeeping_alert_recipients")
+        .from("admin_bookkeeping_recipients")
         .select("*")
         .order("created_at", { ascending: true }),
       supabase
-        .from("bookkeeping_exceptions")
+        .from("admin_bookkeeping_exceptions")
         .select("id", { count: "exact", head: true })
         .eq("status", "open"),
       supabase
-        .from("bookkeeping_alert_queue")
+        .from("admin_bookkeeping_alert_queue")
         .select("id", { count: "exact", head: true })
         .eq("status", "pending"),
     ]);
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
     }
 
     const { error } = await supabase
-      .from("bookkeeping_alert_recipients")
+      .from("admin_bookkeeping_recipients")
       .upsert(
         {
           email,
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Recipient id is required" }, { status: 400 });
     }
     const { error } = await supabase
-      .from("bookkeeping_alert_recipients")
+      .from("admin_bookkeeping_recipients")
       .delete()
       .eq("id", id);
     if (error) {
@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Exception id is required" }, { status: 400 });
     }
     const { error } = await supabase
-      .from("bookkeeping_exceptions")
+      .from("admin_bookkeeping_exceptions")
       .update({
         status: "resolved",
         resolution_note: String(body?.note || "").trim() || null,

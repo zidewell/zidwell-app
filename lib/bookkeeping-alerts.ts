@@ -61,7 +61,7 @@ async function findExistingException(
   reason: string,
 ) {
   let query = supabase
-    .from("bookkeeping_exceptions")
+    .from("admin_bookkeeping_exceptions")
     .select("id")
     .eq("provider", "nomba")
     .eq("reason", reason);
@@ -81,7 +81,7 @@ async function queueAlertsForException(
   exceptionId: string,
 ): Promise<void> {
   const { data: recipients } = await supabase
-    .from("bookkeeping_alert_recipients")
+    .from("admin_bookkeeping_recipients")
     .select("email")
     .eq("is_active", true);
 
@@ -97,7 +97,7 @@ async function queueAlertsForException(
   if (!rows.length) return;
 
   const { error } = await supabase
-    .from("bookkeeping_alert_queue")
+    .from("admin_bookkeeping_alert_queue")
     .upsert(rows, { onConflict: "dedupe_key", ignoreDuplicates: true });
 
   if (error) {
@@ -125,7 +125,7 @@ export async function recordCriticalIssue(
     if (existing?.id) return existing.id as string;
 
     const { data: created, error } = await supabase
-      .from("bookkeeping_exceptions")
+      .from("admin_bookkeeping_exceptions")
       .insert({
         provider: "nomba",
         provider_tx_id: issue.providerTxId ?? null,
@@ -188,7 +188,7 @@ export async function sendPendingAlerts(): Promise<{
 
   try {
     const { data: pending, error: pendingError } = await supabase
-      .from("bookkeeping_alert_queue")
+      .from("admin_bookkeeping_alert_queue")
       .select("id, exception_id, recipient_email, attempts")
       .eq("status", "pending")
       .order("created_at", { ascending: true })
@@ -207,7 +207,7 @@ export async function sendPendingAlerts(): Promise<{
 
     const { data: exceptions } = exceptionIds.length
       ? await supabase
-          .from("bookkeeping_exceptions")
+          .from("admin_bookkeeping_exceptions")
           .select("id, reason, amount, user_email, provider_tx_id, created_at")
           .in("id", exceptionIds)
       : { data: [] };
@@ -261,7 +261,7 @@ export async function sendPendingAlerts(): Promise<{
 
       if (result.success) {
         const { error: updateError } = await supabase
-          .from("bookkeeping_alert_queue")
+          .from("admin_bookkeeping_alert_queue")
           .update({ status: "sent", sent_at: new Date().toISOString() })
           .in("id", ids);
 
@@ -275,7 +275,7 @@ export async function sendPendingAlerts(): Promise<{
         failed += ids.length;
         const nextAttempts = Math.max(...rows.map((row) => Number(row.attempts || 0))) + 1;
         await supabase
-          .from("bookkeeping_alert_queue")
+          .from("admin_bookkeeping_alert_queue")
           .update({
             attempts: nextAttempts,
             last_error: String((result as any)?.error?.message || "Email failed"),
