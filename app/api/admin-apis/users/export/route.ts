@@ -30,7 +30,7 @@ const defaultSelectedFields: SelectedFields = {
   fullName: true,
   phone: true,
   status: true,
-  balance: false,
+  balance: true,
   emailVerified: true,
   kycStatus: true,
   registrationDate: true,
@@ -191,7 +191,7 @@ export async function GET(req: NextRequest) {
       if (selectedFields.emailVerified) {
         formatted["Email Verified"] = user.email_verified ? "Yes" : "No";
       }
-      if (selectedFields.balance && (categoryParam || typeParam === "active")) {
+      if (selectedFields.balance) {
         formatted["Wallet Balance"] = Number(user.wallet_balance) || 0;
       }
       if (selectedFields.kycStatus) {

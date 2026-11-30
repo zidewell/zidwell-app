@@ -36,6 +36,7 @@ const CSV_HEADERS = [
   "Type",
   "User",
   "Email",
+  "User Wallet Balance",
   "Amount",
   "Fee",
   "Status",
@@ -53,6 +54,7 @@ interface UserMap {
     email: string;
     fullName: string;
     phone: string;
+    walletBalance: number;
   };
 }
 
@@ -85,7 +87,7 @@ async function loadUsers(ids: string[]): Promise<UserMap> {
 
   const { data, error } = await supabase
     .from("users")
-    .select("id, email, full_name, first_name, last_name, phone")
+    .select("id, email, full_name, first_name, last_name, phone, wallet_balance")
     .in("id", uniqueIds);
 
   if (error) {
@@ -100,6 +102,7 @@ async function loadUsers(ids: string[]): Promise<UserMap> {
         email: String(user.email ?? ""),
         fullName: displayName(user),
         phone: String(user.phone ?? ""),
+        walletBalance: numberOrZero(user.wallet_balance),
       },
     ]),
   );
@@ -139,6 +142,7 @@ async function fetchTransactions(
       email: "",
       fullName: "",
       phone: "",
+      walletBalance: 0,
     };
     return {
       "Record Type": "Transaction",
@@ -148,6 +152,7 @@ async function fetchTransactions(
       Type: String(row.type ?? ""),
       User: user.fullName,
       Email: user.email,
+      "User Wallet Balance": user.walletBalance,
       Amount: numberOrZero(row.amount),
       Fee: numberOrZero(row.fee),
       Status: String(row.status ?? ""),
@@ -193,6 +198,7 @@ async function fetchErrors(
       email: "",
       fullName: "",
       phone: "",
+      walletBalance: 0,
     };
     return {
       "Record Type": "Error",
@@ -202,6 +208,7 @@ async function fetchErrors(
       Type: String(row.reason ?? ""),
       User: user.fullName,
       Email: String(row.user_email ?? user.email ?? ""),
+      "User Wallet Balance": user.walletBalance,
       Amount: numberOrZero(row.amount),
       Fee: 0,
       Status: String(row.status ?? ""),
