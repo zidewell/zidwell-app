@@ -17,8 +17,6 @@ const Footer = () => {
     ],
     legal: [
       { label: "Privacy", href: "/privacy" },
-      { label: "Terms", href: "/terms" },
-      { label: "Status", href: "/status" },
       { label: "Support", href: "mailto:support@zidwell.com" },
     ],
   };

@@ -482,6 +482,12 @@ export async function POST(req: NextRequest) {
       senderTransactionId: debitResult.tx_id, newBalance: debitResult.new_balance,
     });
 
+    // Update debit transaction status to success (deduct_wallet_balance creates it as "pending")
+    await supabaseAdmin
+      .from("transactions")
+      .update({ status: "success", updated_at: new Date().toISOString() })
+      .eq("id", debitResult.tx_id);
+
     // ─────────────────────────────────────────────────────────────
     // 2️⃣ CREDIT RECEIVER
     // ─────────────────────────────────────────────────────────────

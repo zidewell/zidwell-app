@@ -20,6 +20,10 @@ import {
   Wallet,
   Store,
   Settings,
+  ArrowLeftRight,
+  Phone,
+  Wifi,
+  Tv,
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
@@ -50,7 +54,7 @@ type ProductItem = {
 const productItems: ProductItem[] = [
   {
     name: "Bookkeeping",
-    href: "/features/bookkeeping",
+    href: "/dashboard/services/bookkeeping",
     desc: "Daily income & expenses, categorised.",
     icon: BookOpen,
   },
@@ -68,21 +72,45 @@ const productItems: ProductItem[] = [
   },
   {
     name: "Contracts",
-    href: "/features/contracts",
+    href: "/features/contract",
     desc: "Draft, sign and store agreements.",
     icon: FileSignature,
   },
   {
     name: "Tax Manager",
-    href: "/features/tax",
+    href: "/dashboard/services/tax-filing",
     desc: "Tax-ready summaries, filed on time.",
     icon: FileSpreadsheet,
   },
   {
     name: "Business Account",
-    href: "/features/wallet",
+    href: "/dashboard/services/payment",
     desc: "A real account, powered by our partners.",
     icon: Wallet,
+  },
+  {
+    name: "Transfer",
+    href: "/dashboard/fund-account/transfer-page",
+    desc: "Send money instantly.",
+    icon: ArrowLeftRight,
+  },
+  {
+    name: "Buy Airtime",
+    href: "/dashboard/services/buy-airtime",
+    desc: "Recharge any network.",
+    icon: Phone,
+  },
+  {
+    name: "Buy Data",
+    href: "/dashboard/services/buy-data",
+    desc: "Purchase data bundles.",
+    icon: Wifi,
+  },
+  {
+    name: "Cable TV",
+    href: "/dashboard/services/buy-cable-tv",
+    desc: "Pay TV subscription.",
+    icon: Tv,
   },
 ];
 
