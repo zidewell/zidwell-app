@@ -14,11 +14,11 @@ const nextConfig = {
   turbopack: {},
 
 
-  // // Keeps console.error/warn so real errors still surface in prod logs.
-  // compiler:
-  //   process.env.NODE_ENV === "production"
-  //     ? { removeConsole: { exclude: ["error", "warn"] } }
-  //     : undefined,
+  // Keeps console.error/warn so real errors still surface in prod logs.
+  compiler:
+    process.env.NODE_ENV === "production"
+      ? { removeConsole: { exclude: ["error", "warn"] } }
+      : undefined,
 
   webpack: (config) => {
     if (!config.ignoreWarnings) {
