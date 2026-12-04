@@ -1,6 +1,7 @@
 // app/api/p2p-transfer/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import bcrypt from "bcryptjs";
 import {
   createAuthResponse,
   isAuthenticatedWithRefresh,
@@ -39,7 +40,7 @@ const UUID_PATTERN =
 // Creates a NEW refund transaction row and credits the wallet back via
 // mutate_wallet_balance. This is deliberately separate from the original
 // debit tx so the debit row's balance_before / balance_after / deducted_at
-// are NOT overwritten by the rollback (the bug in the old code).
+// are NOT overwritten by the rollback.
 // ─────────────────────────────────────────────────────────────────────────────
 async function compensateRefund({
   userId,
@@ -292,11 +293,11 @@ export async function POST(req: NextRequest) {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // SENDER LOOKUP + FREEZE CHECK
+    // SENDER LOOKUP + PIN LOCK CHECK
     // ─────────────────────────────────────────────────────────────
     const { data: sender, error: senderError } = await supabaseAdmin
       .from("users")
-      .select("id, email, wallet_balance, wallet_frozen, wallet_freeze_reason")
+      .select("id, email, wallet_balance, wallet_frozen, wallet_freeze_reason, transaction_pin, pin_attempts, pin_locked_until")
       .eq("id", senderId)
       .single();
 
@@ -319,6 +320,68 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
+
+    // Check if PIN is locked
+    if (sender.pin_locked_until && new Date(sender.pin_locked_until) > new Date()) {
+      const lockedUntil = new Date(sender.pin_locked_until);
+      const minutesLeft = Math.ceil((lockedUntil.getTime() - Date.now()) / 60000);
+      return NextResponse.json(
+        {
+          error: `PIN is locked. Try again in ${minutesLeft} minutes.`,
+          locked: true,
+        },
+        { status: 429 },
+      );
+    }
+
+    // Validate PIN with bcrypt (same pattern as other working services)
+    const plainPin = Array.isArray(pin) ? pin.join("") : pin;
+    const isValidPin = sender.transaction_pin
+      ? await bcrypt.compare(plainPin, sender.transaction_pin)
+      : false;
+
+    if (!isValidPin) {
+      const newAttempts = (sender.pin_attempts || 0) + 1;
+      
+      if (newAttempts >= 3) {
+        const lockDuration = 30 * 60 * 1000; // 30 minutes
+        
+        await supabaseAdmin
+          .from("users")
+          .update({ 
+            pin_attempts: newAttempts,
+            pin_locked_until: new Date(Date.now() + lockDuration),
+          })
+          .eq("id", senderId);
+
+        return NextResponse.json(
+          {
+            error: `PIN locked due to ${newAttempts} failed attempts. Reset your PIN via email.`,
+            locked: true,
+          },
+          { status: 429 },
+        );
+      }
+
+      await supabaseAdmin
+        .from("users")
+        .update({ pin_attempts: newAttempts })
+        .eq("id", senderId);
+
+      return NextResponse.json(
+        {
+          error: `Invalid transaction PIN. ${3 - newAttempts} attempt${3 - newAttempts !== 1 ? "s" : ""} remaining.`,
+          remainingAttempts: 3 - newAttempts,
+        },
+        { status: 401 },
+      );
+    }
+
+    // Reset PIN attempts on success
+    await supabaseAdmin
+      .from("users")
+      .update({ pin_attempts: 0, pin_locked_until: null })
+      .eq("id", senderId);
 
     // ─────────────────────────────────────────────────────────────
     // RECEIVER LOOKUP + FREEZE CHECK
@@ -366,10 +429,7 @@ export async function POST(req: NextRequest) {
     });
 
     // ─────────────────────────────────────────────────────────────
-    // DEBIT SENDER — use the new deduct_wallet_balance RPC
-    // The new function handles:
-    // 1. Wallet deduction with PIN validation
-    // 2. Creates transaction WITH balance_before/after
+    // 1️⃣ DEBIT SENDER — use deduct_wallet_balance with PIN already validated
     // ─────────────────────────────────────────────────────────────
     const debitRef = `P2P_DEBIT_${transferRef}`;
     
@@ -381,7 +441,7 @@ export async function POST(req: NextRequest) {
         p_transaction_type: "p2p_transfer",
         p_reference: debitRef,
         p_description: narration || `Transfer to ${receiver.email}`,
-        p_pin: String(pin),
+        p_pin: null, // PIN already validated with bcrypt above
         p_idempotency_key: `p2p_debit_${transferRef}`,
       },
     );
@@ -431,11 +491,55 @@ export async function POST(req: NextRequest) {
 
     const receiverCreditRef = `${transferRef}_credit`;
     
+    // Get receiver's current balance for audit trail
+    const { data: receiverData } = await supabaseAdmin
+      .from("users")
+      .select("wallet_balance")
+      .eq("id", receiver.id)
+      .single();
+    
+    const receiverBalanceBefore = receiverData?.wallet_balance ?? 0;
+    
+    // Create pending receiver transaction
+    const { data: receiverTx, error: receiverTxError } = await supabaseAdmin
+      .from("transactions")
+      .insert({
+        user_id: receiver.id,
+        type: "p2p_received",
+        amount: receiverCreditAmount,
+        status: "pending",
+        reference: receiverCreditRef,
+        description: narration || `Transfer from ${sender.email}`,
+      })
+      .select("id")
+      .single();
+
+    if (receiverTxError || !receiverTx) {
+      p2pLog("error", "receiver.transaction_insert_failed", {
+        requestId, transferRef, receiverId: receiver.id,
+        error: receiverTxError?.message,
+      });
+
+      // 🔁 Compensating refund
+      await compensateRefund({
+        userId: sender.id,
+        amount: parsedAmount,
+        reason: "p2p_transfer_rollback",
+        originalRef: transferRef,
+      });
+
+      return NextResponse.json(
+        { error: "Failed to credit receiver. Sender refunded." },
+        { status: 500 },
+      );
+    }
+
     const { data: creditResult, error: creditError } = await supabaseAdmin.rpc(
       "mutate_wallet_balance",
       {
         p_user_id: receiver.id,
         p_amount: receiverCreditAmount,
+        p_transaction_id: receiverTx.id,
         p_reason: "p2p_transfer_credit",
         p_idempotency_key: `p2p_credit_${transferRef}`,
       },
@@ -455,14 +559,35 @@ export async function POST(req: NextRequest) {
         originalRef: transferRef,
       });
 
+      // Mark receiver tx as failed
+      await supabaseAdmin
+        .from("transactions")
+        .update({ status: "failed", updated_at: new Date().toISOString() })
+        .eq("id", receiverTx.id);
+
       return NextResponse.json(
         { error: "Failed to credit receiver. Sender refunded." },
         { status: 500 },
       );
     }
 
+    // Update receiver transaction with balance tracking
+    const receiverNewBalance = Number(creditResult);
+    await supabaseAdmin
+      .from("transactions")
+      .update({ 
+        status: "success",
+        balance_before: receiverBalanceBefore,
+        balance_after: receiverNewBalance,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", receiverTx.id);
+
     p2pLog("info", "receiver.credit_completed", {
-      requestId, transferRef, receiverId: receiver.id, newBalance: creditResult,
+      requestId, transferRef, receiverId: receiver.id,
+      newBalance: creditResult,
+      balanceBefore: receiverBalanceBefore,
+      balanceAfter: receiverNewBalance,
     });
 
     // ─────────────────────────────────────────────────────────────
