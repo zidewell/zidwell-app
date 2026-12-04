@@ -11,6 +11,25 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
 
+const DEBUG_P2P = process.env.DEBUG_P2P === "true";
+
+function p2pLog(
+  level: "info" | "warn" | "error",
+  event: string,
+  context: Record<string, unknown> = {},
+) {
+  const payload = { scope: "p2p-transfer", event, ...context };
+  if (level === "error") console.error(payload);
+  else if (level === "warn") console.warn(payload);
+  else if (DEBUG_P2P) console.info(payload);
+}
+
+function maskEmail(email?: string | null) {
+  if (!email) return undefined;
+  const [name, domain] = email.split("@");
+  return domain ? `${name.slice(0, 2)}***@${domain}` : "***";
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -34,6 +53,7 @@ async function compensateRefund({
   originalRef: string;
 }) {
   const refundRef = `P2P_REFUND_${originalRef}`;
+  p2pLog("warn", "refund.started", { userId, amount, reason, originalRef });
 
   const { data: refundTx, error: insertErr } = await supabaseAdmin
     .from("transactions")
@@ -49,7 +69,9 @@ async function compensateRefund({
     .single();
 
   if (insertErr || !refundTx) {
-    console.error("[p2p] Failed to create refund tx:", insertErr);
+    p2pLog("error", "refund.transaction_insert_failed", {
+      userId, originalRef, error: insertErr?.message,
+    });
     return;
   }
 
@@ -65,7 +87,10 @@ async function compensateRefund({
   );
 
   if (refundErr) {
-    console.error("[p2p] Refund RPC failed:", refundErr);
+    p2pLog("error", "refund.rpc_failed", {
+      userId, originalRef, refundTransactionId: refundTx.id,
+      error: refundErr.message,
+    });
     await supabaseAdmin
       .from("transactions")
       .update({ status: "failed", updated_at: new Date().toISOString() })
@@ -73,10 +98,20 @@ async function compensateRefund({
     return;
   }
 
-  await supabaseAdmin
+  const { error: updateErr } = await supabaseAdmin
     .from("transactions")
     .update({ status: "success", updated_at: new Date().toISOString() })
     .eq("id", refundTx.id);
+
+  if (updateErr) {
+    p2pLog("error", "refund.status_update_failed", {
+      refundTransactionId: refundTx.id, error: updateErr.message,
+    });
+  } else {
+    p2pLog("info", "refund.completed", {
+      userId, amount, originalRef, refundTransactionId: refundTx.id,
+    });
+  }
 }
 
 async function findReceiver({
@@ -90,16 +125,24 @@ async function findReceiver({
     "id, email, wallet_balance, wallet_frozen, wallet_id, bank_account_number";
 
   if (receiverEmail) {
+    p2pLog("info", "receiver.lookup_by_email", { email: maskEmail(receiverEmail) });
     const { data, error } = await supabaseAdmin
       .from("users")
       .select(fields)
       .eq("email", receiverEmail)
       .maybeSingle();
 
-    if (!error && data) return data;
+    if (!error && data) {
+      p2pLog("info", "receiver.found_by_email", { receiverId: data.id });
+      return data;
+    }
+    if (error) p2pLog("warn", "receiver.email_lookup_error", { error: error.message });
   }
 
   if (receiverAccountId) {
+    p2pLog("info", "receiver.lookup_by_account_id", {
+      identifierType: UUID_PATTERN.test(receiverAccountId) ? "uuid_or_wallet_id" : "wallet_id",
+    });
     // The current Transfer UI sends the recipient's wallet_id.
     const { data, error } = await supabaseAdmin
       .from("users")
@@ -107,7 +150,11 @@ async function findReceiver({
       .eq("wallet_id", receiverAccountId)
       .maybeSingle();
 
-    if (!error && data) return data;
+    if (!error && data) {
+      p2pLog("info", "receiver.found_by_wallet_id", { receiverId: data.id });
+      return data;
+    }
+    if (error) p2pLog("warn", "receiver.wallet_lookup_error", { error: error.message });
 
     // Keep support for callers that send the user UUID directly.
     if (UUID_PATTERN.test(receiverAccountId)) {
@@ -117,17 +164,36 @@ async function findReceiver({
         .eq("id", receiverAccountId)
         .maybeSingle();
 
-      if (!byId.error && byId.data) return byId.data;
+      if (!byId.error && byId.data) {
+        p2pLog("info", "receiver.found_by_uuid", { receiverId: byId.data.id });
+        return byId.data;
+      }
+      if (byId.error) p2pLog("warn", "receiver.uuid_lookup_error", { error: byId.error.message });
     }
   }
 
+  p2pLog("warn", "receiver.not_found");
   return null;
 }
 
 export async function POST(req: NextRequest) {
-  const { user, newTokens } = await isAuthenticatedWithRefresh(req);
+  const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
+  p2pLog("info", "request.started", { requestId, method: req.method });
+
+  let authResult;
+  try {
+    authResult = await isAuthenticatedWithRefresh(req);
+  } catch (error: any) {
+    p2pLog("error", "authentication.check_failed", {
+      requestId, error: error?.message,
+    });
+    return NextResponse.json({ error: "Authentication check failed", requestId }, { status: 500 });
+  }
+  const { user, newTokens } = authResult;
 
   if (!user) {
+    p2pLog("warn", "request.unauthorized", { requestId });
     return NextResponse.json(
       { error: "Unauthorized", logout: true },
       { status: 401 },
@@ -136,6 +202,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    p2pLog("info", "request.authenticated", {
+      requestId, userId: user.id, hasRefreshedTokens: Boolean(newTokens),
+    });
     const {
       sender_id,
       receiver_email,
@@ -154,6 +223,9 @@ export async function POST(req: NextRequest) {
     // ─────────────────────────────────────────────────────────────
     const claimedSenderId = sender_id || body.userId;
     if (claimedSenderId && claimedSenderId !== user.id) {
+      p2pLog("warn", "validation.sender_mismatch", {
+        requestId, authenticatedUserId: user.id, claimedSenderId,
+      });
       const response = NextResponse.json(
         { error: "Sender does not match the authenticated user" },
         { status: 403 },
@@ -171,6 +243,9 @@ export async function POST(req: NextRequest) {
       receiver_email || receiverAccountId || receiver_id || body.receiverId;
 
     if (!receiverIdentifier || !amount) {
+      p2pLog("warn", "validation.missing_receiver_or_amount", {
+        requestId, hasReceiver: Boolean(receiverIdentifier), hasAmount: amount !== undefined && amount !== null,
+      });
       const response = NextResponse.json(
         { error: "receiver and amount are required" },
         { status: 400 },
@@ -180,6 +255,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!pin || !/^\d{4,6}$/.test(String(pin))) {
+      p2pLog("warn", "validation.invalid_pin_format", { requestId });
       const response = NextResponse.json(
         { error: "Valid transaction PIN is required" },
         { status: 400 },
@@ -195,6 +271,7 @@ export async function POST(req: NextRequest) {
       parsedAmount > 1_000_000_000 ||
       Math.round(parsedAmount * 100) !== parsedAmount * 100
     ) {
+      p2pLog("warn", "validation.invalid_amount", { requestId, amount });
       const response = NextResponse.json(
         { error: "Invalid amount" },
         { status: 400 },
@@ -213,10 +290,14 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (senderError || !sender) {
+      p2pLog("error", "sender.lookup_failed", {
+        requestId, userId: senderId, error: senderError?.message,
+      });
       return NextResponse.json({ error: "Sender not found" }, { status: 404 });
     }
 
     if (sender.wallet_frozen) {
+      p2pLog("warn", "sender.wallet_frozen", { requestId, senderId });
       return NextResponse.json(
         {
           error:
@@ -239,10 +320,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!receiver) {
+      p2pLog("warn", "receiver.lookup_failed", { requestId });
       return NextResponse.json({ error: "Receiver not found" }, { status: 404 });
     }
 
     if (sender.id === receiver.id) {
+      p2pLog("warn", "validation.self_transfer", { requestId, senderId });
       return NextResponse.json(
         { error: "Cannot transfer to yourself" },
         { status: 400 },
@@ -250,6 +333,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (receiver.wallet_frozen) {
+      p2pLog("warn", "receiver.wallet_frozen", { requestId, receiverId: receiver.id });
       return NextResponse.json(
         { error: "Receiver's wallet is frozen. Cannot send to this user." },
         { status: 403 },
@@ -263,6 +347,12 @@ export async function POST(req: NextRequest) {
     const platformFee = isInvoicePayment ? parsedAmount * 0.02 : 0;
     const transferRef =
       invoiceTxRef || `P2P_${Date.now()}_${sender.id.slice(0, 8)}`;
+
+    p2pLog("info", "transfer.validated", {
+      requestId, transferRef, senderId: sender.id, receiverId: receiver.id,
+      amount: parsedAmount, isInvoicePayment, platformFee,
+      receiverCreditAmount: parsedAmount - platformFee,
+    });
 
     // ─────────────────────────────────────────────────────────────
     // 1️⃣ DEBIT SENDER — atomic, PIN-checked, freeze-checked, idempotent
@@ -281,7 +371,9 @@ export async function POST(req: NextRequest) {
     );
 
     if (debitError) {
-      console.error("[p2p] debit RPC error:", debitError);
+      p2pLog("error", "debit.rpc_error", {
+        requestId, transferRef, senderId: sender.id, error: debitError.message,
+      });
       return NextResponse.json(
         { error: "Wallet deduction failed", detail: debitError.message },
         { status: 500 },
@@ -289,6 +381,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (!debitResult || debitResult.status !== "OK") {
+      p2pLog("warn", "debit.rejected", {
+        requestId, transferRef, senderId: sender.id,
+        debitStatus: debitResult?.status ?? "EMPTY_RESULT",
+      });
       const statusMap: Record<string, string> = {
         INSUFFICIENT_FUNDS: "Insufficient wallet balance",
         INVALID_PIN: "Invalid transaction PIN",
@@ -313,6 +409,10 @@ export async function POST(req: NextRequest) {
     const receiverCreditAmount = isInvoicePayment
       ? parsedAmount - platformFee
       : parsedAmount;
+    p2pLog("info", "debit.completed", {
+      requestId, transferRef, senderId: sender.id,
+      senderTransactionId: debitResult.tx_id, newBalance: debitResult.new_balance,
+    });
 
     const { data: receiverTx, error: receiverTxError } = await supabaseAdmin
       .from("transactions")
@@ -328,7 +428,10 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (receiverTxError || !receiverTx) {
-      console.error("[p2p] failed to create receiver tx:", receiverTxError);
+      p2pLog("error", "receiver.transaction_insert_failed", {
+        requestId, transferRef, receiverId: receiver.id,
+        error: receiverTxError?.message,
+      });
 
       // 🔁 Compensating refund — separate row, original debit untouched
       await compensateRefund({
@@ -344,6 +447,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    p2pLog("info", "receiver.transaction_created", {
+      requestId, transferRef, receiverId: receiver.id, receiverTransactionId: receiverTx.id,
+    });
+
     const { data: creditResult, error: creditError } = await supabaseAdmin.rpc(
       "mutate_wallet_balance",
       {
@@ -356,7 +463,10 @@ export async function POST(req: NextRequest) {
     );
 
     if (creditError || creditResult === null) {
-      console.error("[p2p] credit RPC error:", creditError);
+      p2pLog("error", "receiver.credit_failed", {
+        requestId, transferRef, receiverId: receiver.id,
+        error: creditError?.message, nullResult: creditResult === null,
+      });
 
       // 🔁 Compensating refund
       await compensateRefund({
@@ -378,11 +488,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    p2pLog("info", "receiver.credit_completed", {
+      requestId, transferRef, receiverId: receiver.id, newBalance: creditResult,
+    });
+
     // Mark receiver tx success
-    await supabaseAdmin
+    const { error: receiverStatusError } = await supabaseAdmin
       .from("transactions")
       .update({ status: "success", updated_at: new Date().toISOString() })
       .eq("id", receiverTx.id);
+    if (receiverStatusError) {
+      p2pLog("error", "receiver.status_update_failed", {
+        requestId, transferRef, receiverTransactionId: receiverTx.id,
+        error: receiverStatusError.message,
+      });
+    }
 
     // ─────────────────────────────────────────────────────────────
     // 3️⃣ PLATFORM FEE (invoice payments only)
@@ -404,8 +524,16 @@ export async function POST(req: NextRequest) {
       );
 
       if (feeError) {
+        p2pLog("error", "platform_fee.deduction_failed", {
+          requestId, transferRef, receiverId: receiver.id,
+          platformFee, error: feeError.message,
+        });
         // Non-fatal: money already moved. Log for ops reconciliation.
         console.error("[p2p] platform fee deduction failed:", feeError);
+      } else {
+        p2pLog("info", "platform_fee.deduction_completed", {
+          requestId, transferRef, receiverId: receiver.id, platformFee,
+        });
       }
     }
 
@@ -424,12 +552,20 @@ export async function POST(req: NextRequest) {
       receiver_new_balance: creditResult,
     };
 
+    p2pLog("info", "transfer.completed", {
+      requestId, transferRef, senderId: sender.id, receiverId: receiver.id,
+      amount: parsedAmount, platformFee, durationMs: Date.now() - startedAt,
+    });
+
     if (newTokens) return createAuthResponse(responseData, newTokens);
-    return NextResponse.json(responseData);
+    return NextResponse.json({ ...responseData, request_id: requestId });
   } catch (err: any) {
-    console.error("[p2p] transfer error:", err);
+    p2pLog("error", "transfer.unhandled_error", {
+      requestId, durationMs: Date.now() - startedAt,
+      error: err?.message, stack: DEBUG_P2P ? err?.stack : undefined,
+    });
     return NextResponse.json(
-      { error: "Internal server error", detail: err?.message },
+      { error: "Internal server error", request_id: requestId },
       { status: 500 },
     );
   }
