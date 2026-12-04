@@ -80,15 +80,16 @@ export async function POST(req: NextRequest) {
 
     if (!isValidPin) {
       const newAttempts = (userData.pin_attempts || 0) + 1;
-      const updateData = { pin_attempts: newAttempts };
       
       if (newAttempts >= 3) {
         const lockDuration = 30 * 60 * 1000; // 30 minutes
-        updateData.pin_locked_until = new Date(Date.now() + lockDuration);
         
         await supabaseAdmin
           .from("users")
-          .update(updateData)
+          .update({ 
+            pin_attempts: newAttempts,
+            pin_locked_until: new Date(Date.now() + lockDuration),
+          })
           .eq("id", userId);
 
         return NextResponse.json(
