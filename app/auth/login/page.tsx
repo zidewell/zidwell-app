@@ -766,8 +766,7 @@ const LoginForm = () => {
                   }}
                   required
                   disabled={loading}
-                  className="w-full px-3 py-2 border border-(--border-color) bg-(--bg-primary) text-(--text-primary) rounded-md focus:outline-none focus:ring-2 focus:ring-(--color-accent-yellow) focus:border-(--color-accent-yellow) squircle-md"
-                  style={{ outline: "none", boxShadow: "none" }}
+                  className="w-full"
                   autoComplete="email"
                 />
                 {errors.email && (
@@ -797,14 +796,13 @@ const LoginForm = () => {
                     }}
                     required
                     disabled={loading}
-                    className="w-full px-3 py-2 border border-(--border-color) bg-(--bg-primary) text-(--text-primary) rounded-md focus:outline-none focus:ring-2 focus:ring-(--color-accent-yellow) focus:border-(--color-accent-yellow) pr-10 squircle-md"
-                    style={{ outline: "none", boxShadow: "none" }}
+                    className="w-full pr-10"
                     autoComplete="current-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-(--text-secondary) hover:text-(--text-primary) transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center center justify-center w-8 h-8 text-(--text-secondary) hover:text-(--text-primary) transition-all duration-200 rounded-full hover:bg-(--bg-secondary) active:scale-95 active:rotate-180"
                     disabled={loading}
                     aria-label={
                       showPassword ? "Hide password" : "Show password"
@@ -825,19 +823,19 @@ const LoginForm = () => {
                   <input
                     type="checkbox"
                     id="remember"
-                    className="h-4 w-4 accent-(--color-accent-yellow) border-(--border-color) rounded focus:ring-(--color-accent-yellow) focus:ring-offset-0"
+                    className="h-4 w-4 rounded border-(--border-color) accent-(--color-accent-yellow) focus:ring-(--color-accent-yellow) focus:ring-offset-0"
                     disabled={loading}
                   />
                   <Label
                     htmlFor="remember"
-                    className="text-sm cursor-pointer text-(--text-primary)"
+                    className="text-sm cursor-pointer text-(--text-primary) select-none"
                   >
                     Remember me
                   </Label>
                 </div>
                 <Link
                   href="/auth/password-reset"
-                  className="text-sm text-(--color-accent-yellow) hover:text-(--color-accent-yellow)/80 transition-colors underline"
+                  className="text-sm text-(--color-accent-yellow) hover:text-(--color-accent-yellow)/80 transition-all duration-200 underline active:scale-95"
                 >
                   Forgot password?
                 </Link>
@@ -845,7 +843,7 @@ const LoginForm = () => {
 
               <Button
                 type="submit"
-                className="w-full bg-(--color-accent-yellow) text-(--color-ink) hover:bg-(--color-accent-yellow)/90 transition-colors squircle-md py-2"
+                className="w-full squircle-md"
                 disabled={loading}
               >
                 {loading ? (
@@ -883,7 +881,7 @@ const LoginForm = () => {
                 Don&apos;t have an account?{" "}
                 <Link
                   href="/auth/signup"
-                  className="text-(--color-accent-yellow) hover:text-(--color-accent-yellow)/80 font-medium transition-colors inline-flex items-center gap-1"
+                  className="text-(--color-accent-yellow) hover:text-(--color-accent-yellow)/80 font-medium transition-all duration-200 inline-flex items-center gap-1 active:scale-95"
                 >
                   <UserPlus className="h-3 w-3" />
                   Sign up

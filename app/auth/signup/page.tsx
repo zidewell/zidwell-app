@@ -23,10 +23,10 @@ export default function RegisterPage() {
   return (
     <div className="lg:flex lg:justify-between min-h-screen bg-(--bg-primary)">
       <Button
-        onClick={() => router.push("/")}
+        onClick={() => router.push("/auth/login")}
         variant="outline"
         className="absolute top-4 left-4 md:top-8 md:left-8 hover:bg-(--bg-secondary) transition-colors z-10 cursor-pointer squircle-md border-(--border-color) text-(--text-primary)"
-        aria-label="Go back"
+        aria-label="Go back to login"
       >
         <ArrowLeft className="h-4 w-4" />
       </Button>

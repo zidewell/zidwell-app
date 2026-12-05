@@ -867,19 +867,19 @@ function DashboardSection() {
             <div className="mt-4 flex items-center justify-between text-text-secondary text-[10px]">
               <p>Showing 6 of 1,284 students</p>
               <div className="flex gap-2">
-                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary">
+                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary active:scale-95">
                   Previous
                 </button>
-                <button className="bg-primary-custom text-ink px-3 py-1 rounded-lg font-medium">
+                <button className="bg-primary-custom text-ink px-3 py-1 rounded-lg font-medium active:scale-95">
                   1
                 </button>
-                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary">
+                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary active:scale-95">
                   2
                 </button>
-                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary">
+                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary active:scale-95">
                   3
                 </button>
-                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary">
+                <button className="hover:text-primary-custom transition-colors px-2 py-1 rounded-lg hover:bg-bg-secondary active:scale-95">
                   Next
                 </button>
               </div>

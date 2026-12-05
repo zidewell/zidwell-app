@@ -82,10 +82,13 @@ const VerificationModal = ({
             cursor: "pointer",
             padding: "0.25rem",
             zIndex: 10,
-            transition: "color 0.2s",
+            transition: "color 0.2s, transform 0.1s",
+            borderRadius: "9999px",
           }}
           onMouseEnter={(e) => e.currentTarget.style.color = "var(--text-primary)"}
           onMouseLeave={(e) => e.currentTarget.style.color = "var(--text-secondary)"}
+          onMouseDown={(e) => e.currentTarget.style.transform = "scale(0.95)"}
+          onMouseUp={(e) => e.currentTarget.style.transform = "scale(1)"}
         >
           <X size={18} />
         </button>
@@ -318,10 +321,13 @@ const VerificationModal = ({
                 fontSize: "0.75rem",
                 fontWeight: "500",
                 cursor: "pointer",
-                transition: "background 0.2s",
+                transition: "background 0.2s, transform 0.1s",
+                transform: "scale(1)",
               }}
               onMouseEnter={(e) => e.currentTarget.style.background = "var(--bg-secondary)"}
               onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+              onMouseDown={(e) => e.currentTarget.style.transform = "scale(0.98)"}
+              onMouseUp={(e) => e.currentTarget.style.transform = "scale(1)"}
             >
               Close
             </button>
@@ -339,10 +345,13 @@ const VerificationModal = ({
                 fontSize: "0.75rem",
                 fontWeight: "600",
                 cursor: "pointer",
-                transition: "opacity 0.2s",
+                transition: "opacity 0.2s, transform 0.1s",
+                transform: "scale(1)",
               }}
               onMouseEnter={(e) => e.currentTarget.style.opacity = "0.9"}
               onMouseLeave={(e) => e.currentTarget.style.opacity = "1"}
+              onMouseDown={(e) => e.currentTarget.style.transform = "scale(0.97)"}
+              onMouseUp={(e) => e.currentTarget.style.transform = "scale(1)"}
             >
               Open Gmail
             </button>

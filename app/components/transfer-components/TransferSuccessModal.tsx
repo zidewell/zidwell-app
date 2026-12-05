@@ -95,7 +95,7 @@ export default function TransferSuccessModal({
           {/* Close button */}
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors z-10"
+            className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors z-10 active:scale-95 active:text-gray-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 rounded-full p-1"
           >
             <X className="w-5 h-5" />
           </button>

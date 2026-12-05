@@ -34,7 +34,7 @@ export function Hero() {
 
           <div className="mt-8 flex flex-wrap gap-3 lg:flex-nowrap">
             <a
-              href="#cta"
+              href="/auth/signup"
               className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 py-3.5 text-sm font-semibold transition hover:opacity-90 cursor-pointer lg:px-6 bg-gold text-ink"
             >
               Sign Up <ArrowRight className="h-4 w-4" />

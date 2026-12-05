@@ -177,7 +177,7 @@ function PricingPage() {
             <div className="mt-4">
               <button
                 onClick={() => router.back()}
-                className="inline-flex items-center gap-2 text-[var(--color-accent-yellow)] hover:underline"
+                className="inline-flex items-center gap-2 text-[var(--color-accent-yellow)] hover:underline active:scale-95"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Back
@@ -200,7 +200,7 @@ function PricingPage() {
                 type="button"
                 onClick={() => setSelectedBilling("monthly")}
                 disabled={processing !== null}
-                className={`px-5 py-2 rounded-full text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`px-5 py-2 rounded-full text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 ${
                   selectedBilling === "monthly"
                     ? "bg-[var(--color-accent-yellow)] text-[var(--color-ink)]"
                     : "text-(--text-secondary) hover:text-(--text-primary)"
@@ -212,7 +212,7 @@ function PricingPage() {
                 type="button"
                 onClick={() => setSelectedBilling("yearly")}
                 disabled={processing !== null}
-                className={`px-5 py-2 rounded-full text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`px-5 py-2 rounded-full text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 ${
                   selectedBilling === "yearly"
                     ? "bg-[var(--color-accent-yellow)] text-[var(--color-ink)]"
                     : "text-(--text-secondary) hover:text-(--text-primary)"
@@ -364,7 +364,7 @@ function PricingPage() {
                     disabled={
                       isLoading || isProcessing || isCurrent || isLocked
                     }
-                    className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 ${
                       isFeatured
                         ? "bg-(--bg-primary) text-(--text-primary) hover:bg-[var(--bg-secondary)] border-2 border-(--border-color)"
                         : "bg-[var(--color-accent-yellow)] text-[var(--color-ink)] hover:bg-[var(--color-accent-yellow)]/90"

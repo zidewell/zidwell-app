@@ -750,6 +750,20 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* ============================================
+   GLOBAL BUTTON CLICK FEEDBACK
+   ============================================ */
+
+/* Add subtle click feedback to raw buttons and links */
+button, [role="button"], a {
+  transition: transform 0.08s ease, box-shadow 0.1s ease;
+  /* Don't interfere with existing styles - only add on click */
+}
+
+/* Click feedback for all buttons/links - scale down */
+button:active, [role="button"]:active, a:active {
+  transform: scale(0.98);
+}
 
 .font-narrow-display {
   font-family: "Archivo Narrow", var(--font-space-grotesk),
