@@ -60,19 +60,19 @@ const productItems: ProductItem[] = [
   },
   {
     name: "Invoices",
-    href: "/features/invoice",
+    href: "/dashboard/services/create-invoice/create",
     desc: "Branded invoices with live payment status.",
     icon: FileText,
   },
   {
     name: "Receipts",
-    href: "/features/receipt",
+    href: "/dashboard/services/receipt",
     desc: "Instant digital receipts on every sale.",
     icon: Receipt,
   },
   {
     name: "Contracts",
-    href: "/features/contract",
+    href: "/dashboard/services/contract/create-contract-form",
     desc: "Draft, sign and store agreements.",
     icon: FileSignature,
   },

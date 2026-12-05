@@ -23,27 +23,104 @@ export async function POST(req: NextRequest) {
 
     const filteredTransactions = transactions || [];
 
-    filteredTransactions.forEach((tx: any) => {
-      const amount = Number(tx.amount) || 0;
-      const fee = Number(tx.fee) || 0;
+    // Use balance tracking when available (more accurate than type-based classification)
+    // Check if transactions have balance_before/balance_after populated
+    const transactionsWithBalance = filteredTransactions.filter(
+      (tx: any) => tx.balance_before !== null && tx.balance_after !== null
+    );
+    
+    if (transactionsWithBalance.length > 0) {
+      // Mix of transactions: use balance change for those with it, type for those without
+      filteredTransactions.forEach((tx: any) => {
+        const amount = Number(tx.amount) || 0;
+        const fee = Number(tx.fee) || 0;
+        const balanceBefore = tx.balance_before !== null ? Number(tx.balance_before) : null;
+        const balanceAfter = tx.balance_after !== null ? Number(tx.balance_after) : null;
 
-      if (
-        [
-          "deposit",
-          "virtual_account_deposit",
-          "card_deposit",
-          "p2p_received",
-          "referral",
-          "referral_reward",
-        ].includes(tx.type?.toLowerCase())
-      ) {
-        totalInflow += amount;
-      } else {
-        totalOutflow += amount;
-      }
+        if (balanceBefore !== null && balanceAfter !== null) {
+          const balanceChange = balanceAfter - balanceBefore;
+          // If balance increased, it's an inflow; if decreased, it's an outflow
+          if (balanceChange > 0) {
+            totalInflow += amount;
+          } else if (balanceChange < 0) {
+            totalOutflow += amount;
+          }
+          // If no balance change, don't count
+        } else {
+          // Fallback to type-based classification for transactions without balance tracking
+          const type = (tx.type || "").toLowerCase();
+          if (
+            [
+              "deposit",
+              "virtual_account_deposit",
+              "card_deposit",
+              "p2p_received",
+              "p2p_credit",
+              "referral",
+              "referral_reward",
+              "credit",
+              "payment_received",
+              "invoice_payment",
+              "store_wallet_credit",
+            ].includes(type)
+          ) {
+            totalInflow += amount;
+          } else {
+            totalOutflow += amount;
+          }
+        }
 
-      totalFees += fee;
-    });
+        totalFees += fee;
+      });
+    } else {
+      // All transactions use type-based classification
+      filteredTransactions.forEach((tx: any) => {
+        const amount = Number(tx.amount) || 0;
+        const fee = Number(tx.fee) || 0;
+
+        const type = (tx.type || "").toLowerCase();
+        if (
+          [
+            "deposit",
+            "virtual_account_deposit",
+            "card_deposit",
+            "p2p_received",
+            "p2p_credit",
+            "referral",
+            "referral_reward",
+            "credit",
+            "payment_received",
+            "invoice_payment",
+            "store_wallet_credit",
+          ].includes(type)
+        ) {
+          totalInflow += amount;
+        } else if (
+          [
+            "withdrawal",
+            "debit",
+            "airtime",
+            "data",
+            "electricity",
+            "cable",
+            "transfer",
+            "p2p_transfer",
+            "p2p_debit",
+            "buy_data_bundle",
+            "buy_airtime",
+            "buy_cable_tv",
+            "buy_electricity",
+          ].includes(type)
+        ) {
+          totalOutflow += amount;
+        } else {
+          // Default: treat unknown types as outflow
+          totalOutflow += amount;
+        }
+
+        totalFees += fee;
+      });
+    }
 
     const netBalance = totalInflow - totalOutflow - totalFees;
 
@@ -429,6 +506,12 @@ export async function POST(req: NextRequest) {
                           "cable",
                           "transfer",
                           "p2p_transfer",
+                          "p2p_debit",
+                          "buy_data_bundle",
+                          "buy_airtime",
+                          "buy_cable_tv",
+                          "buy_electricity",
+                          "referral_bonus_outflow",
                         ].includes(tx.type?.toLowerCase());
 
                         const amount = Number(tx.amount) || 0;
@@ -510,16 +593,40 @@ export async function POST(req: NextRequest) {
     let executablePath: string;
     let browserArgs: string[];
 
-    if (process.env.NODE_ENV === "production" || process.env.VERCEL) {
-      console.log("Using @sparticuz/chromium for production PDF generation");
-      executablePath = await chromium.executablePath();
-      browserArgs = [
-        ...chromium.args,
-        "--hide-scrollbars",
-        "--disable-web-security",
-      ];
+    // Try @sparticuz/chromium first in production/Vercel, fall back to local Chrome
+    if (process.env.NODE_ENV === "production" && process.env.VERCEL) {
+      try {
+        console.log("Attempting to use @sparticuz/chromium for production PDF generation");
+        const chromiumPath = await chromium.executablePath();
+        executablePath = chromiumPath;
+        browserArgs = [
+          ...chromium.args,
+          "--hide-scrollbars",
+          "--disable-web-security",
+        ];
+        console.log("Using @sparticuz/chromium at:", executablePath);
+      } catch (e) {
+        console.warn("Failed to get @sparticuz/chromium path, falling back to local Chrome:", e);
+        executablePath =
+          process.env.CHROME_PATH ||
+          (process.platform === "win32"
+            ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+            : process.platform === "darwin"
+            ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            : "/usr/bin/google-chrome");
+        browserArgs = [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-accelerated-2d-canvas",
+          "--no-first-run",
+          "--no-zygote",
+          "--single-process",
+          "--disable-gpu",
+        ];
+      }
     } else {
-      console.log("Using local Chrome for development PDF generation");
+      console.log("Using local Chrome for PDF generation (development or fallback)");
       executablePath =
         process.env.CHROME_PATH ||
         (process.platform === "win32"
@@ -540,7 +647,7 @@ export async function POST(req: NextRequest) {
       ];
     }
 
-    console.log("Launching browser for PDF generation");
+    console.log("Launching browser for PDF generation, executable:", executablePath);
 
     browser = await puppeteer.launch({
       executablePath,
